@@ -18,5 +18,9 @@ window.AppMain = {
 };
 
 document.addEventListener("DOMContentLoaded", () => {
-  window.AuthModule.init();
+  if (window.AuthSso && typeof window.AuthSso.init === "function") {
+    window.AuthSso.init();
+  } else {
+    console.error("Không tìm thấy module AuthSso!");
+  }
 });
