@@ -1,5 +1,5 @@
 // ============================================================================
-// MODULE XÁC THỰC ĐĂNG NHẬP & ĐỒNG BỘ SSO TỪ SET@DTU (js/auth-sso.js)
+// MODULE XÁC THỰC ĐĂNG NHẬP, TỰ ĐIỀN & ĐỒNG BỘ SSO TỪ SET@DTU (js/auth-sso.js)
 // ============================================================================
 window.AuthSso = {
   getStorageKeys() {
@@ -13,7 +13,6 @@ window.AuthSso = {
   saveSession(token, user) {
     const { tokenKey, userKey } = this.getStorageKeys();
     const userStr = JSON.stringify(user);
-    // Lưu đồng thời vào cả sessionStorage và localStorage để api.js & main.js luôn đọc được
     sessionStorage.setItem(tokenKey, token);
     sessionStorage.setItem(userKey, userStr);
     localStorage.setItem(tokenKey, token);
@@ -33,26 +32,49 @@ window.AuthSso = {
     window.CURRENT_USER = null;
   },
 
-  init() {
-    // 1. Lắng nghe postMessage nếu chạy trong iframe của SET@DTU
-    window.addEventListener("message", async (event) => {
-      const allowed = (window.APP_CONFIG && window.APP_CONFIG.ALLOWED_PARENT_ORIGINS) || [];
-      if (allowed.length > 0 && !allowed.includes(event.origin)) return;
+  // Tự động điền Mã GV vào ô input trên màn hình đăng nhập
+  prefillMaGV(maGV) {
+    if (!maGV) return;
+    const clean = String(maGV).trim().toUpperCase();
+    const maInput =
+      document.getElementById("loginMaGV") ||
+      document.getElementById("manualMaGV") ||
+      document.getElementById("maGV") ||
+      document.querySelector('#loginView input[type="text"], #loginScreen input[type="text"], form input[type="text"]');
+    if (maInput && !maInput.value) {
+      maInput.value = clean;
+    }
+  },
 
+  init() {
+    let ssoHandled = false;
+
+    // 1. Lắng nghe postMessage từ SET@DTU (khi chạy trong iframe)
+    window.addEventListener("message", async (event) => {
       const data = event.data;
-      if (data && data.type === "SET_DTU_SSO" && data.maGV && data.ts && data.sig) {
+      if (!data || typeof data !== "object") return;
+
+      if (data.maGV) this.prefillMaGV(data.maGV);
+
+      if (data.type === "SET_DTU_SSO" && data.maGV && data.ts && data.sig && !ssoHandled) {
+        ssoHandled = true;
         sessionStorage.setItem("KLGD_FROM_SET_DTU", "1");
         await this.verifySsoPayload(data.maGV, data.ts, data.sig);
       }
     });
 
-    // 2. Kiểm tra tham số SSO trên URL (?maGV=...&ts=...&sig=...)
+    // 2. Đọc tham số trên URL (?maGV=...&ts=...&sig=...)
     const params = new URLSearchParams(window.location.search);
     const maGV = params.get("maGV");
     const ts = params.get("ts");
     const sig = params.get("sig");
 
+    if (maGV) {
+      this.prefillMaGV(maGV);
+    }
+
     if (maGV && ts && sig) {
+      ssoHandled = true;
       sessionStorage.setItem("KLGD_FROM_SET_DTU", "1");
       window.history.replaceState({}, document.title, window.location.pathname);
       this.verifySsoPayload(maGV, ts, sig);
@@ -75,7 +97,7 @@ window.AuthSso = {
       }
     }
 
-    // 4. Báo sẵn sàng nhận SSO nếu nằm trong iframe
+    // 4. Nếu nằm trong iframe của SET@DTU, phát tín hiệu yêu cầu SSO
     if (window.self !== window.top) {
       window.parent.postMessage({ type: "KLGD_IFRAME_READY" }, "*");
     }
@@ -101,6 +123,7 @@ window.AuthSso = {
   },
 
   async verifySsoPayload(maGV, ts, sig) {
+    this.prefillMaGV(maGV);
     const errBox = document.getElementById("loginErrorBox") || document.getElementById("loginError");
     if (errBox) {
       errBox.style.display = "block";
@@ -132,7 +155,6 @@ window.AuthSso = {
     if (event) event.preventDefault();
     const form = event && event.target ? event.target : document;
 
-    // Tự động tìm đúng ô nhập Mã GV và Mật khẩu dù ID đặt tên gì
     const maInput =
       document.getElementById("loginMaGV") ||
       document.getElementById("manualMaGV") ||
@@ -201,7 +223,6 @@ window.AuthSso = {
   updateBackButtonVisibility() {
     const btnBack = document.getElementById("btnBackToSetDtu");
     if (!btnBack) return;
-
     const isInIframe = (window.self !== window.top);
     const isFromSetDtu = sessionStorage.getItem("KLGD_FROM_SET_DTU") === "1" || !!window.opener;
     btnBack.style.display = (!isInIframe && isFromSetDtu) ? "inline-flex" : "none";
