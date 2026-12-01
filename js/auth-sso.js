@@ -268,3 +268,30 @@ window.AuthSso = {
 
 window.AuthSSO = window.AuthSso;
 window.AuthModule = window.AuthSso;
+
+// Tự động gắn sự kiện đăng nhập & khởi chạy AuthSso khi DOM tải xong
+document.addEventListener("DOMContentLoaded", function () {
+  // 1. Gắn sự kiện cho mọi form trên màn hình đăng nhập
+  const loginForm = document.querySelector("#loginView form, #loginScreen form, form");
+  if (loginForm) {
+    loginForm.addEventListener("submit", function (e) {
+      window.AuthSso.handleManualLogin(e);
+    });
+  }
+
+  // 2. Gắn trực tiếp sự kiện click vào nút Đăng nhập (phòng trường hợp nút không nằm trong <form>)
+  const loginBtn =
+    document.getElementById("btnLoginSubmit") ||
+    document.querySelector("#loginView button, #loginScreen button, form button, button");
+  if (loginBtn) {
+    loginBtn.addEventListener("click", function (e) {
+      window.AuthSso.handleManualLogin(e);
+    });
+  }
+
+  // 3. Tự động chạy AuthSso.init() nếu index.html chưa gọi
+  if (!window.__AUTH_SSO_INITIALIZED__) {
+    window.__AUTH_SSO_INITIALIZED__ = true;
+    window.AuthSso.init();
+  }
+});
