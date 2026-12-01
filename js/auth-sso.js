@@ -140,6 +140,33 @@ window.AuthModule = {
     }
   },
 
+  // Trong hàm kiểm tra URL SSO khi tải trang:
+// Nếu có tham số ?maGV=...&ts=...&sig=... thì lưu dấu hiệu:
+sessionStorage.setItem("KLGD_FROM_SET_DTU", "1");
+
+// Hàm kiểm tra hiển thị nút Quay lại SET@DTU (gọi khi vào màn hình chính):
+updateBackButtonVisibility() {
+  const btnBack = document.getElementById("btnBackToSetDtu");
+  if (!btnBack) return;
+
+  const isInIframe = (window.self !== window.top);
+  const isFromSetDtu = sessionStorage.getItem("KLGD_FROM_SET_DTU") === "1" || !!window.opener;
+
+  // Chỉ hiện nút khi mở tab mới (không nằm trong iframe) và có liên kết với SET@DTU
+  btnBack.style.display = (!isInIframe && isFromSetDtu) ? "inline-flex" : "none";
+},
+
+// Hàm xử lý khi bấm nút "Quay lại SET@DTU":
+backToSetDtu() {
+  const targetUrl = (window.APP_CONFIG && window.APP_CONFIG.SET_DTU_URL) || "https://thanhhuynh8989-stack.github.io/";
+  if (window.opener && !window.opener.closed) {
+    window.opener.focus();
+    window.close();
+  } else {
+    window.location.href = targetUrl;
+  }
+}
+
   /**
    * Đăng xuất & dọn dẹp phiên
    */
