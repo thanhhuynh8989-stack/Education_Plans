@@ -118,6 +118,10 @@ window.AuthSso = {
         window.MainApp.onAuthenticated(userObj);
       } else if (typeof window.MainApp.initApp === "function") {
         window.MainApp.initApp(userObj);
+      } else if (typeof window.MainApp.init === "function") {
+        window.MainApp.init(userObj);
+      } else if (typeof window.MainApp.loadInitialData === "function") {
+        window.MainApp.loadInitialData(userObj);
       }
     }
   },
@@ -131,23 +135,31 @@ window.AuthSso = {
       errBox.innerText = "⏳ Đang đồng bộ tài khoản từ SET@DTU...";
     }
 
-    const res = await window.GasApi.call("loginWithSSO", {
-      maGV: maGV,
-      ts: Number(ts),
-      sig: sig
-    });
+    try {
+      const res = await window.GasApi.call("ssoLogin", {
+        maGV: maGV,
+        ts: Number(ts),
+        sig: sig
+      });
 
-    if (res && res.success && res.token && res.user) {
-      this.saveSession(res.token, res.user);
-      if (errBox) errBox.style.display = "none";
-      this.enterApp(res.user);
-    } else {
-      this.showLoginScreen();
-      if (errBox) {
-        errBox.style.display = "block";
-        errBox.style.color = "#d93025";
-        errBox.innerText = "❌ Đồng bộ SSO thất bại: " + (res ? (res.message || res.msg) : "Lỗi kết nối máy chủ!");
+      if (res && res.success && res.token && res.user) {
+        this.saveSession(res.token, res.user);
+        if (errBox) errBox.style.display = "none";
+        this.enterApp(res.user);
+      } else {
+        this.showLoginScreen();
+        const errMsg = "❌ Đồng bộ SSO thất bại: " + (res ? (res.message || res.msg || JSON.stringify(res)) : "Lỗi kết nối máy chủ!");
+        if (errBox) {
+          errBox.style.display = "block";
+          errBox.style.color = "#d93025";
+          errBox.innerText = errMsg;
+        } else {
+          alert(errMsg);
+        }
       }
+    } catch (e) {
+      this.showLoginScreen();
+      alert("❌ Lỗi kết nối SSO: " + e.message);
     }
   },
 
@@ -189,27 +201,36 @@ window.AuthSso = {
     }
     if (errBox) errBox.style.display = "none";
 
-    const res = await window.GasApi.call("loginManual", {
-      maGV: maGV,
-      password: password
-    });
+    try {
+      const res = await window.GasApi.call("login", {
+        username: maGV,
+        maGV: maGV,
+        password: password
+      });
 
-    if (btn) {
-      btn.disabled = false;
-      btn.innerText = oldBtnText || "🔐 ĐĂNG NHẬP";
-    }
-
-    if (res && res.success && res.token && res.user) {
-      this.saveSession(res.token, res.user);
-      this.enterApp(res.user);
-    } else {
-      if (errBox) {
-        errBox.style.display = "block";
-        errBox.style.color = "#d93025";
-        errBox.innerText = "❌ " + (res ? (res.message || res.msg) : "Đăng nhập thất bại!");
-      } else {
-        alert("❌ " + (res ? (res.message || res.msg) : "Đăng nhập thất bại!"));
+      if (btn) {
+        btn.disabled = false;
+        btn.innerText = oldBtnText || "🔐 ĐĂNG NHẬP";
       }
+
+      if (res && res.success && res.token && res.user) {
+        this.saveSession(res.token, res.user);
+        this.enterApp(res.user);
+      } else {
+        const errMsg = "❌ " + (res ? (res.message || res.msg || JSON.stringify(res)) : "Không nhận được phản hồi từ Server!");
+        if (errBox) {
+          errBox.style.display = "block";
+          errBox.style.color = "#d93025";
+          errBox.innerText = errMsg;
+        }
+        alert(errMsg);
+      }
+    } catch (e) {
+      if (btn) {
+        btn.disabled = false;
+        btn.innerText = oldBtnText || "🔐 ĐĂNG NHẬP";
+      }
+      alert("❌ Lỗi xác thực: " + e.message);
     }
   },
 
