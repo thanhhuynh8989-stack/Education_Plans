@@ -1,20 +1,21 @@
 // ============================================================================
-// LỚP GIAO TIẾP REST API VỚI GOOGLE APPS SCRIPT
+// MODULE GIAO TIẾP API VỚI GOOGLE APPS SCRIPT BACKEND (js/api.js)
 // ============================================================================
 window.GasApi = {
-  /**
-   * Gửi yêu cầu POST chuẩn tới GAS Backend
-   * Dùng text/plain để tránh lỗi CORS OPTIONS Preflight trên Google Apps Script
-   */
   async call(action, payload = {}) {
-    const token = sessionStorage.getItem(window.APP_CONFIG.STORAGE_TOKEN_KEY) || "";
+    const cfg = window.APP_CONFIG || {};
+    const tokenKey = cfg.STORAGE_TOKEN_KEY || "KLGD_DTU_SESSION_TOKEN";
+    const token =
+      window.CURRENT_SESSION_TOKEN ||
+      sessionStorage.getItem(tokenKey) ||
+      localStorage.getItem(tokenKey) ||
+      "";
 
     try {
-      const response = await fetch(window.APP_CONFIG.GAS_API_URL, {
+      const response = await fetch(cfg.GAS_API_URL, {
         method: "POST",
-        headers: {
-          "Content-Type": "text/plain;charset=utf-8"
-        },
+        credentials: "omit",
+        headers: { "Content-Type": "text/plain;charset=utf-8" },
         body: JSON.stringify({
           action: action,
           token: token,
@@ -23,25 +24,25 @@ window.GasApi = {
       });
 
       if (!response.ok) {
-        throw new Error(`HTTP Error ${response.status}`);
+        return { success: false, message: "Lỗi kết nối máy chủ HTTP " + response.status };
       }
 
-      const result = await response.json();
+      const data = await response.json();
 
-      // Nếu Token hết hạn trên Server -> Tự động đẩy về màn hình đăng nhập
-      if (result && result.authError) {
-        alert("⚠️ " + result.message);
-        window.AuthModule.logout(true);
-        return result;
+      // Chỉ đá ra màn hình đăng nhập khi phiên thực sự hết hạn (không phải lúc đang gọi login)
+      if (data && data.expired && action !== "loginWithSSO" && action !== "loginManual") {
+        alert("⚠️ Phiên làm việc đã hết hạn. Vui lòng đăng nhập lại!");
+        if (window.AuthSso) {
+          window.AuthSso.clearSession();
+          window.AuthSso.showLoginScreen();
+        }
+        return data;
       }
 
-      return result;
-    } catch (error) {
-      console.error(`❌ [GasApi.${action}] Lỗi kết nối:`, error);
-      return {
-        success: false,
-        message: "Lỗi kết nối máy chủ Google Apps Script: " + error.message
-      };
+      return data;
+    } catch (err) {
+      console.error("GasApi Error [" + action + "]:", err);
+      return { success: false, message: "Lỗi mạng hoặc CORS: " + err.message };
     }
   }
 };
