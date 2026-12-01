@@ -148,3 +148,6 @@ window.AuthSso = {
     this.showLoginScreen();
   }
 };
+
+window.AuthSSO = window.AuthSso;
+window.AuthModule = window.AuthSso;
