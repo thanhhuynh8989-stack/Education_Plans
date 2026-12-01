@@ -3,7 +3,7 @@
 // ============================================================================
 window.APP_CONFIG = {
   // Thay thế URL này bằng URL Web App sau khi bạn Deploy project GAS Backend mới
-  GAS_API_URL: "https://script.google.com/macros/s/YOUR_DEPLOYED_WEB_APP_ID/exec",
+  GAS_API_URL: "https://script.google.com/macros/s/AKfycbwMA2FukbOTdtblmMMZfrCrhNKZtgr5n-1pPjTAGscG9u_Ilc7xH7rJt1pXfgjfYluV/exec",
 
   // Khóa lưu trữ trong sessionStorage
   STORAGE_TOKEN_KEY: "KLGD_DTU_SESSION_TOKEN",
