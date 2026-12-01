@@ -7,6 +7,7 @@ window.CoursesModule = {
   dmhpAvailableClassTypes: ['LEC', 'LAB', 'DIS', 'WOR', 'PRJ', 'INT', 'STD'],
   dmhpDepartmentsList: [],
   dmhpCanChangeDepartment: false,
+  expandedCards: new Set(),
 
   async loadClasses() {
     const tbody = document.getElementById("classesTableBody");
@@ -78,10 +79,11 @@ window.CoursesModule = {
       return;
     }
 
-    this.dmhpMasterData = res.courses || [];
+    this.dmhpMasterData = (res.courses || []).map((c, idx) => ({ ...c, _uid: idx }));
     this.dmhpAvailableClassTypes = res.availableClassTypes || ['LEC', 'LAB', 'DIS', 'WOR', 'PRJ', 'INT', 'STD'];
     this.dmhpDepartmentsList = res.departmentsList || [];
     this.dmhpCanChangeDepartment = !!res.canChangeDepartment;
+    this.expandedCards.clear();
 
     this.renderDmhpList(this.dmhpMasterData);
   },
@@ -89,9 +91,21 @@ window.CoursesModule = {
   filterDmhp() {
     const q = (document.getElementById("dmhpSearchInput").value || "").toLowerCase().trim();
     const filtered = this.dmhpMasterData.filter(c =>
-      c.maHP.toLowerCase().includes(q) || c.tenHP.toLowerCase().includes(q)
+      c.maHP.toLowerCase().includes(q) || (c.tenHP || "").toLowerCase().includes(q)
     );
     this.renderDmhpList(filtered);
+  },
+
+  toggleDmhpCard(uid) {
+    const cardEl = document.getElementById(`dmhp-card-${uid}`);
+    if (!cardEl) return;
+    if (this.expandedCards.has(uid)) {
+      this.expandedCards.delete(uid);
+      cardEl.classList.remove("active");
+    } else {
+      this.expandedCards.add(uid);
+      cardEl.classList.add("active");
+    }
   },
 
   renderDmhpList(courses) {
@@ -105,24 +119,26 @@ window.CoursesModule = {
     }
 
     container.innerHTML = courses.map(item => {
+      const uid = item._uid;
+      const isExpanded = this.expandedCards.has(uid);
       const summary = item.pairs.length > 0
         ? item.pairs.map(p => `${p.classType}: ${p.coefficient}`).join(" | ")
         : "Chưa có hệ số";
 
-      let bmControl = `<span style="font-size:12px; color:#5f6368;">🏫 ${item.tenBM || item.kyHieuBM}</span>`;
+      let bmControl = `<span style="font-size:12px; color:#5f6368;">🏫 ${item.tenBM || item.kyHieuBM || "—"}</span>`;
       if (this.dmhpCanChangeDepartment) {
         const opts = this.dmhpDepartmentsList.map(bm =>
-          `<option value="${bm.symbol}" ${bm.symbol.toUpperCase() === item.kyHieuBM.toUpperCase() ? "selected" : ""}>${bm.fullName}</option>`
+          `<option value="${bm.symbol}" ${bm.symbol.toUpperCase() === (item.kyHieuBM || "").toUpperCase() ? "selected" : ""}>${bm.fullName}</option>`
         ).join("");
-        bmControl = `<select onclick="event.stopPropagation()" onchange="window.CoursesModule.onChangeBm('${item.maHP}', this.value)" style="padding:4px 8px; border-radius:6px; border:1px solid #ccc;">${opts}</select>`;
+        bmControl = `<select onclick="event.stopPropagation()" onchange="window.CoursesModule.onChangeBm(${uid}, this.value)" style="padding:4px 8px; border-radius:6px; border:1px solid #ccc;">${opts}</select>`;
       }
 
       return `
-        <div class="dmhp-card" id="dmhp-card-${item.maHP}">
-          <div class="dmhp-card-header" onclick="document.getElementById('dmhp-card-${item.maHP}').classList.toggle('active')">
+        <div class="dmhp-card ${isExpanded ? 'active' : ''}" id="dmhp-card-${uid}">
+          <div class="dmhp-card-header" onclick="window.CoursesModule.toggleDmhpCard(${uid})">
             <div class="dmhp-card-title">
-              <span>[${item.maHP}] ${item.tenHP}</span>
-              <span class="dmhp-badge-summary" id="dmhp-summary-${item.maHP}">${summary}</span>
+              <span>[${item.maHP}] ${item.tenHP || ""}</span>
+              <span class="dmhp-badge-summary" id="dmhp-summary-${uid}">${summary}</span>
             </div>
             <div style="display:flex; align-items:center; gap:10px;">
               ${bmControl}
@@ -130,17 +146,17 @@ window.CoursesModule = {
             </div>
           </div>
           <div class="dmhp-card-body">
-            <div id="dmhp-pairs-${item.maHP}">${this.renderPairsHtml(item.maHP, item.pairs)}</div>
-            <button type="button" class="btn-info" style="margin-top:8px; font-size:12px;"
+            <div id="dmhp-pairs-${uid}">${this.renderPairsHtml(uid, item.pairs)}</div>
+            <button type="button" id="dmhp-addbtn-${uid}" class="btn-info" style="margin-top:8px; font-size:12px;"
                     ${item.pairs.length >= 2 ? "disabled" : ""}
-                    onclick="window.CoursesModule.addPair('${item.maHP}')">➕ Thêm Loại lớp / Hệ số</button>
+                    onclick="window.CoursesModule.addPair(${uid})">➕ Thêm Loại lớp / Hệ số</button>
           </div>
         </div>
       `;
     }).join("");
   },
 
-  renderPairsHtml(maHP, pairs) {
+  renderPairsHtml(uid, pairs) {
     if (!pairs || pairs.length === 0) return '<div style="color:#888; font-style:italic;">Chưa thiết lập hệ số.</div>';
 
     return pairs.map((p, idx) => {
@@ -152,22 +168,40 @@ window.CoursesModule = {
         <div class="dmhp-pair-row">
           <div class="dmhp-pair-header">
             <span>Cặp ${idx + 1}:</span>
-            <button type="button" class="btn-logout" style="padding:3px 8px; font-size:12px;" onclick="window.CoursesModule.deletePair('${maHP}', ${idx})">🗑️ Xóa</button>
+            <button type="button" class="btn-logout" style="padding:3px 8px; font-size:12px;" onclick="window.CoursesModule.deletePair(${uid}, ${idx})">🗑️ Xóa</button>
           </div>
           <div class="dmhp-pair-body">
-            <select onchange="window.CoursesModule.updatePair('${maHP}', ${idx}, 'classType', this.value)" style="padding:6px; border-radius:6px; border:1px solid #ccc;">
+            <select onchange="window.CoursesModule.updatePair(${uid}, ${idx}, 'classType', this.value)" style="padding:6px; border-radius:6px; border:1px solid #ccc;">
               ${opts}
             </select>
             <label>Hệ số:</label>
-            <input type="number" step="0.1" value="${p.coefficient ?? ''}" oninput="window.CoursesModule.updatePair('${maHP}', ${idx}, 'coefficient', this.value)" style="width:90px; padding:6px; border-radius:6px; border:1px solid #ccc;">
+            <input type="text" inputmode="decimal" value="${p.coefficient ?? ''}" oninput="window.CoursesModule.updatePair(${uid}, ${idx}, 'coefficient', this.value)" style="width:90px; padding:6px; border-radius:6px; border:1px solid #ccc;">
           </div>
         </div>
       `;
     }).join("");
   },
 
-  onChangeBm(maHP, newSymbol) {
-    const item = this.dmhpMasterData.find(c => c.maHP === maHP);
+  refreshSingleCard(uid) {
+    const item = this.dmhpMasterData[uid];
+    if (!item) return;
+
+    const pairsBox = document.getElementById(`dmhp-pairs-${uid}`);
+    if (pairsBox) pairsBox.innerHTML = this.renderPairsHtml(uid, item.pairs);
+
+    const addBtn = document.getElementById(`dmhp-addbtn-${uid}`);
+    if (addBtn) addBtn.disabled = (item.pairs.length >= 2);
+
+    const badge = document.getElementById(`dmhp-summary-${uid}`);
+    if (badge) {
+      badge.innerText = item.pairs.length > 0
+        ? item.pairs.map(p => `${p.classType}: ${p.coefficient}`).join(" | ")
+        : "Chưa có hệ số";
+    }
+  },
+
+  onChangeBm(uid, newSymbol) {
+    const item = this.dmhpMasterData[uid];
     if (item) {
       item.kyHieuBM = newSymbol;
       const bm = this.dmhpDepartmentsList.find(b => b.symbol.toUpperCase() === newSymbol.toUpperCase());
@@ -178,38 +212,41 @@ window.CoursesModule = {
     }
   },
 
-  addPair(maHP) {
-    const item = this.dmhpMasterData.find(c => c.maHP === maHP);
+  addPair(uid) {
+    const item = this.dmhpMasterData[uid];
     if (!item || item.pairs.length >= 2) return;
     const used = item.pairs.map(p => p.classType.toUpperCase());
     const nextType = this.dmhpAvailableClassTypes.find(ct => !used.includes(ct.toUpperCase())) || "LEC";
     item.pairs.push({ classType: nextType, coefficient: 1.0 });
-    this.filterDmhp();
+    this.refreshSingleCard(uid);
   },
 
-  deletePair(maHP, idx) {
-    const item = this.dmhpMasterData.find(c => c.maHP === maHP);
+  deletePair(uid, idx) {
+    const item = this.dmhpMasterData[uid];
     if (!item) return;
     item.pairs.splice(idx, 1);
-    this.filterDmhp();
+    this.refreshSingleCard(uid);
   },
 
-  updatePair(maHP, idx, field, val) {
-    const item = this.dmhpMasterData.find(c => c.maHP === maHP);
+  updatePair(uid, idx, field, val) {
+    const item = this.dmhpMasterData[uid];
     if (!item || !item.pairs[idx]) return;
     if (field === "classType") {
       if (item.pairs.some((p, i) => i !== idx && p.classType.toUpperCase() === val.toUpperCase())) {
         alert(`⚠️ Loại lớp "${val}" bị trùng trong cùng 1 học phần!`);
-        this.filterDmhp();
+        this.refreshSingleCard(uid);
         return;
       }
       item.pairs[idx].classType = val;
     } else {
-      item.pairs[idx].coefficient = val !== "" ? parseFloat(val) : "";
+      const cleanVal = String(val).replace(",", ".");
+      item.pairs[idx].coefficient = cleanVal !== "" && !isNaN(cleanVal) ? parseFloat(cleanVal) : "";
     }
-    const badge = document.getElementById(`dmhp-summary-${maHP}`);
+    const badge = document.getElementById(`dmhp-summary-${uid}`);
     if (badge) {
-      badge.innerText = item.pairs.map(p => `${p.classType}: ${p.coefficient}`).join(" | ") || "Chưa có hệ số";
+      badge.innerText = item.pairs.length > 0
+        ? item.pairs.map(p => `${p.classType}: ${p.coefficient}`).join(" | ")
+        : "Chưa có hệ số";
     }
   },
 
