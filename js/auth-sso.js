@@ -80,6 +80,13 @@ window.AuthModule = {
     if (window.self !== window.top) {
       window.parent.postMessage({ type: "KLGD_IFRAME_READY" }, "*");
     }
+
+    if (window.self === window.top) {
+      const ssoBox = document.getElementById("ssoLoadingBox");
+      const loginForm = document.getElementById("loginForm");
+      if (ssoBox) ssoBox.style.display = "none";
+      if (loginForm) loginForm.style.display = "block";
+    }
   },
 
   /**
