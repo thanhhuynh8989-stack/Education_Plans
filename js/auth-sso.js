@@ -262,3 +262,6 @@ window.AuthModule = {
     start();
   }
 })();
+
+window.AuthSso = window.AuthModule;
+window.AuthSSO = window.AuthModule;
