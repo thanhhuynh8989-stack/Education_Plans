@@ -4,7 +4,9 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Hệ Thống Quản Lý Khối Lượng Giảng Dạy - DTU</title>
-  <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/style.css?v=5">
+  <!-- Thư viện SheetJS hỗ trợ đọc file Excel TKB trực tiếp trên trình duyệt -->
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 </head>
 <body>
 
@@ -14,12 +16,12 @@
       <div class="login-logo">🎓</div>
       <h2>HỆ THỐNG KHỐI LƯỢNG DTU</h2>
       <p class="login-subtitle">Đồng bộ dữ liệu đào tạo & SET@DTU</p>
-      
+
       <div id="ssoLoadingBox" style="display:none; padding: 16px; background: #e8f0fe; color: #1a73e8; border-radius: 8px; margin-bottom: 16px; font-weight: 600;">
         ⏳ Đang xác thực đồng bộ từ SET@DTU...
       </div>
 
-      <form id="loginForm" onsubmit="event.preventDefault(); window.AuthModule.handleManualLogin();">
+      <form id="loginForm">
         <div class="form-group">
           <label for="loginMaGV">Mã Giảng Viên</label>
           <input type="text" id="loginMaGV" placeholder="Nhập mã giảng viên..." required autocomplete="username">
@@ -47,7 +49,7 @@
       </div>
 
       <div class="nav-actions">
-        <button type="button" id="btnBackToSetDtu" class="btn-info" style="display:none;" onclick="window.AuthSso.backToSetDtu()">
+        <button type="button" id="btnBackToSetDtu" class="btn-info" style="display:none;" onclick="window.AuthModule.backToSetDtu()">
           ⬅️ Quay lại SET@DTU
         </button>
         <button type="button" id="btnMasterLock" class="btn-master-lock" style="display:none;" onclick="window.TeachersModule.handleMasterLockToggle()">
@@ -94,13 +96,13 @@
               🔄 Làm mới
             </button>
             <button type="button" class="btn-info manager-only" style="display:none;" onclick="window.TeachersModule.startSyncSelectedTeachers()">
-              ⚡ Đồng bộ TKB $\rightarrow$ File cá nhân
+              ⚡ Đồng bộ TKB → File cá nhân
             </button>
             <button type="button" class="btn-success manager-only" style="display:none;" onclick="window.ReportsModule.exportBatchReport()">
-              📊 Tạo File Tổng hợp
+              📊 Thống kê Giờ quy chuẩn
             </button>
-            <button type="button" class="btn-outline manager-only" style="display:none;" onclick="window.ReportsModule.openLatestReportLink()">
-              🔗 Mở File Tổng hợp gần nhất
+            <button type="button" class="btn-outline" onclick="window.ReportsModule.openLatestReportLink()">
+              🔗 Mở File Bảng kê cá nhân
             </button>
           </div>
         </div>
@@ -168,8 +170,8 @@
       <section id="tab-upload" class="tab-panel" style="display:none;">
         <div class="upload-card">
           <h3>📤 Tải lên File Excel Thời Khóa Biểu Tổng</h3>
-          <p>Hệ thống sẽ tự động tách dòng đối với các lớp có nhiều giảng viên và đối soát trùng lặp.</p>
-          <input type="file" id="tkbExcelFileInput" accept=".xlsx,.xls">
+          <p style="margin:8px 0 14px; color:#5f6368; font-size:14px;">Hệ thống sẽ tự động chuẩn hóa cột theo cấu hình MASTER và tra cứu lại toàn bộ hệ số từ DM_HOC_PHAN.</p>
+          <input type="file" id="tkbExcelFileInput" accept=".xlsx,.xls,.csv" style="margin-bottom:14px; display:block;">
           <button type="button" id="btnUploadTkb" class="btn-primary" onclick="window.ReportsModule.uploadTkbExcel()">
             🚀 Tải lên & Đồng bộ TKB
           </button>
@@ -202,14 +204,12 @@
       <div class="modal-zone-tabs">
         <button type="button" class="zone-tab active" data-zone="v1" onclick="window.DetailsModule.switchZone('v1')">Vùng 1: Giảng dạy chính</button>
         <button type="button" class="zone-tab" data-zone="v2" onclick="window.DetailsModule.switchZone('v2')">Vùng 2: Hướng dẫn / Đồ án</button>
-        <button type="button" class="zone-tab" data-zone="v3" onclick="window.DetailsModule.switchZone('v3')">Vùng 3: Đề thi / Chấm thi</button>
-        <button type="button" class="zone-tab" data-zone="v4" onclick="window.DetailsModule.switchZone('v4')">Vùng 4: Hoạt động khác</button>
-        <button type="button" class="zone-tab" data-zone="v58" onclick="window.DetailsModule.switchZone('v58')">Vùng 5-8: Coi thi, CVHT & NCKH</button>
+        <button type="button" class="zone-tab" data-zone="v3" onclick="window.DetailsModule.switchZone('v3')">Vùng 3: Chấm bài</button>
+        <button type="button" class="zone-tab" data-zone="v4" onclick="window.DetailsModule.switchZone('v4')">Vùng 4: Đề thi</button>
+        <button type="button" class="zone-tab" data-zone="v58" onclick="window.DetailsModule.switchZone('v58')">Vùng 8: NCKH & Hoạt động khác</button>
       </div>
 
-      <div class="modal-body" id="modalZonesBody">
-        <!-- Nội dung các vùng được render động bởi details-modal.js -->
-      </div>
+      <div class="modal-body" id="modalZonesBody"></div>
     </div>
   </div>
 
@@ -260,13 +260,13 @@
   </div>
 
   <!-- NẠP CÁC MODULE JAVASCRIPT THEO THỨ TỰ PHỤ THUỘC -->
-  <script src="js/config.js"></script>
-  <script src="js/api.js"></script>
-  <script src="js/auth-sso.js?v=4"></script>
-  <script src="js/teachers-ui.js"></script>
-  <script src="js/details-modal.js"></script>
-  <script src="js/courses-dmhp.js"></script>
-  <script src="js/reports-upload.js"></script>
-  <script src="js/main.js"></script>
+  <script src="js/config.js?v=5"></script>
+  <script src="js/api.js?v=5"></script>
+  <script src="js/auth-sso.js?v=5"></script>
+  <script src="js/teachers-ui.js?v=5"></script>
+  <script src="js/details-modal.js?v=5"></script>
+  <script src="js/courses-dmhp.js?v=5"></script>
+  <script src="js/reports-upload.js?v=5"></script>
+  <script src="js/main.js?v=5"></script>
 </body>
 </html>
