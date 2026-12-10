@@ -17,7 +17,8 @@ window.TeachersModule = {
       return;
     }
 
-    this.allTeachers = res.data || [];
+    // Backend trả về res.teachers
+    this.allTeachers = res.teachers || res.data || [];
     this.populateFilterDropdowns();
     this.filterTeachers();
   },
@@ -130,8 +131,8 @@ window.TeachersModule = {
 
     const nextState = !this.globalIsMasterLocked;
     const msg = nextState
-      ? "KHÓA toàn bộ hệ thống (Đặt B24 = TRUE và LOCK toàn bộ Cột Z)?"
-      : "MỞ KHÓA toàn bộ hệ thống (Đặt B24 = FALSE và MỞ toàn bộ Cột Z)?";
+      ? "KHÓA toàn bộ hệ thống (Đặt CONFIG!B24 = TRUE)?"
+      : "MỞ KHÓA toàn bộ hệ thống (Đặt CONFIG!B24 = FALSE)?";
 
     if (!confirm(`XÁC NHẬN ADMIN:\n\nBạn có chắc chắn muốn ${msg}`)) return;
 
@@ -139,7 +140,8 @@ window.TeachersModule = {
     btn.disabled = true;
     btn.innerText = "⏳ Đang xử lý...";
 
-    const res = await window.GasApi.call("toggleMasterLock", { lockState: nextState });
+    // Khớp action toggleMasterLock với payload { isLocked }
+    const res = await window.GasApi.call("toggleMasterLock", { isLocked: nextState });
     btn.disabled = false;
 
     if (res && res.success) {
@@ -162,10 +164,10 @@ window.TeachersModule = {
       return;
     }
 
-    // Cập nhật giao diện tức thì (Optimistic UI)
     this.setLockBtnState(btnEl, newLockStatus);
 
-    const res = await window.GasApi.call("updateTeacherLockStatus", {
+    // Khớp action toggleTeacherLock của Backend
+    const res = await window.GasApi.call("toggleTeacherLock", {
       maGV: maGV,
       isLocked: newLockStatus
     });
@@ -187,9 +189,6 @@ window.TeachersModule = {
     btnEl.style.border = isLocked ? "none" : "1px solid #cbd5e1";
   },
 
-  /**
-   * Kích hoạt đồng bộ nền từ TKB Tổng -> File riêng cho danh sách đang lọc
-   */
   async startSyncSelectedTeachers() {
     if (!this.filteredTeachers || this.filteredTeachers.length === 0) {
       return alert("Không có giảng viên nào trong danh sách hiện tại để đồng bộ!");
@@ -209,25 +208,37 @@ window.TeachersModule = {
     progPct.innerText = "0%";
     progLbl.innerText = "⏳ Đang khởi tạo hàng chờ đồng bộ...";
 
-    const res = await window.GasApi.call("startBackgroundSync", {
-      teachers: this.filteredTeachers
-    });
+    const maGvList = this.filteredTeachers.map(t => t.maGV);
+    const res = await window.GasApi.call("startBatchSync", { maGvList });
 
     if (!res || !res.success) {
       progBox.style.display = "none";
       return alert("❌ " + (res ? res.message : "Không thể chạy tiến trình đồng bộ!"));
     }
 
-    // Bắt đầu Polling tiến độ mỗi 2.5 giây
+    if (res.status === "COMPLETED") {
+      progBar.style.width = "100%";
+      progPct.innerText = "100%";
+      progLbl.innerText = "✅ " + (res.message || "Hoàn thành đồng bộ dữ liệu!");
+      setTimeout(() => {
+        progBox.style.display = "none";
+        this.reloadTeachersList();
+      }, 1500);
+      return;
+    }
+
+    const queueKey = res.queueKey;
     if (this.syncPollingTimer) clearInterval(this.syncPollingTimer);
     this.syncPollingTimer = setInterval(async () => {
-      const pRes = await window.GasApi.call("getSyncProgress", {});
-      if (pRes) {
-        progBar.style.width = `${pRes.percent || 0}%`;
-        progPct.innerText = `${pRes.percent || 0}%`;
-        progLbl.innerText = `⏳ Đang xử lý: ${pRes.processed}/${pRes.total} giảng viên...`;
+      const pRes = await window.GasApi.call("getQueueStatus", { queueKey });
+      if (pRes && pRes.success && pRes.data) {
+        const st = pRes.data;
+        const pct = st.total > 0 ? Math.round((st.processed / st.total) * 100) : 0;
+        progBar.style.width = `${pct}%`;
+        progPct.innerText = `${pct}%`;
+        progLbl.innerText = `⏳ Đang xử lý: ${st.processed}/${st.total} giảng viên...`;
 
-        if (pRes.done) {
+        if (st.status === "COMPLETED") {
           clearInterval(this.syncPollingTimer);
           progLbl.innerText = "✅ Hoàn thành đồng bộ dữ liệu toàn bộ giảng viên!";
           setTimeout(() => {
