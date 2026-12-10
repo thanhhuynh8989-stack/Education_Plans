@@ -3,7 +3,7 @@
 // ============================================================================
 window.APP_CONFIG = {
   // Thay thế URL này bằng URL Web App sau khi bạn Deploy project GAS Backend mới
-  GAS_API_URL: "https://script.google.com/macros/s/AKfycbwMA2FukbOTdtblmMMZfrCrhNKZtgr5n-1pPjTAGscG9u_Ilc7xH7rJt1pXfgjfYluV/exec",
+  GAS_API_URL: "https://script.google.com/macros/s/AKfycbz0_wG6J_R3FZk_rv75251mgV_lsaErVWhnSFd-tIghVETqM1d-LogzItMan5iKriaQ/exec",
 
   SET_DTU_URL: "https://thanhhuynh8989-stack.github.io/Education_Statistics/", // <-- Thay bằng đúng link GitHub Pages của SET@DTU
 
