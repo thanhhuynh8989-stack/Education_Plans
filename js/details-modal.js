@@ -1,11 +1,13 @@
 // ============================================================================
-// MODULE MODAL CHI TIẾT BẢNG KÊ 8 VÙNG (ĐÃ FIX LỖI KẸT NÚT LƯU KHI THÊM/XÓA)
+// MODULE MODAL CHI TIẾT BẢNG KÊ (KHỚP VỚI BACKEND getTeacherDetails / saveTeacherDetails)
 // ============================================================================
 window.DetailsModule = {
   currentMaGV: "",
   currentHoTen: "",
+  isCurrentLocked: false,
   activeZone: "v1",
-  zoneData: { v1: [], v2: [], v3: [], v4: [], v5: [], v6: [], v7: [], v8: { N262: "", N263: "", N264: "" } },
+  zoneData: { v1: [], v2: [], v3: [], v4: [], v8: [0, 0, 0] },
+  zone8Labels: ["Đề tài NCKH", "Hướng dẫn sinh viên NCKH", "Hoạt động khác"],
   tkbCatalogCache: null,
 
   async openDetailsModal(maGV, hoTen) {
@@ -19,20 +21,58 @@ window.DetailsModule = {
     document.getElementById("detailsModal").style.display = "flex";
     this.disableSaveBtn();
 
-    const res = await window.GasApi.call("getTeacherDetailsData", { maGV });
+    const res = await window.GasApi.call("getTeacherDetails", { maGV });
 
     if (!res || !res.success) {
       document.getElementById("detailsModal").style.display = "none";
-      if (res && res.isLocked) {
-        this.showLockNoticePopup();
-      } else {
-        alert("❌ " + (res ? res.message : "Không thể tải bảng kê chi tiết!"));
-      }
+      alert("❌ " + (res ? res.message : "Không thể tải bảng kê chi tiết!"));
       return;
     }
 
-    document.getElementById("modalTeacherSub").innerText = "Chỉnh sửa trực tiếp và bấm CẬP NHẬT để lưu đồng bộ 2 chiều.";
-    this.zoneData = res.data;
+    this.isCurrentLocked = Boolean(res.isLocked);
+    if (this.isCurrentLocked) {
+      document.getElementById("modalTeacherSub").innerHTML =
+        `<span style="color:#d93025; font-weight:700;">🔒 Bảng kê đang ở chế độ CHỈ XEM (Đã khóa). Tổng quy chuẩn: ${Number(res.totalQuyChuan || 0).toFixed(2)}</span>`;
+    } else {
+      document.getElementById("modalTeacherSub").innerText =
+        `Chỉnh sửa trực tiếp và bấm CẬP NHẬT để lưu đồng bộ 2 chiều. Tổng quy chuẩn hiện tại: ${Number(res.totalQuyChuan || 0).toFixed(2)}`;
+    }
+
+    // Chuyển đổi dữ liệu từ res.zones (zone_1..zone_4) & res.zone8 sang state Frontend
+    const z1Raw = (res.zones && res.zones.zone_1 && res.zones.zone_1.rows) || [];
+    const z2Raw = (res.zones && res.zones.zone_2 && res.zones.zone_2.rows) || [];
+    const z3Raw = (res.zones && res.zones.zone_3 && res.zones.zone_3.rows) || [];
+    const z4Raw = (res.zones && res.zones.zone_4 && res.zones.zone_4.rows) || [];
+
+    // Cột trên file cá nhân (0-based): B=1(Mã chữ), C=2(Mã số), F=5(Khối), G=6(Loại), H=7(HK), I=8(SV), J=9(ĐV), K=10(Giờ), L=11(Hệ số)
+    this.zoneData.v1 = z1Raw
+      .filter(r => r.cells && (r.cells[1] || r.cells[2]))
+      .map(r => [r.cells[1], r.cells[2], r.cells[5], r.cells[6], r.cells[7], r.cells[8], r.cells[11], r.cells[10]]);
+
+    this.zoneData.v2 = z2Raw
+      .filter(r => r.cells && (r.cells[1] || r.cells[2]))
+      .map(r => [r.cells[1], r.cells[2], r.cells[5], r.cells[6], r.cells[7], r.cells[9], r.cells[10], r.cells[11]]);
+
+    this.zoneData.v3 = z3Raw
+      .filter(r => r.cells && (r.cells[1] || r.cells[2]))
+      .map(r => [r.cells[1], r.cells[2], r.cells[5], r.cells[6], r.cells[7], r.cells[10]]);
+
+    this.zoneData.v4 = z4Raw
+      .filter(r => r.cells && (r.cells[1] || r.cells[2]))
+      .map(r => [r.cells[1], r.cells[2], r.cells[5], r.cells[6], r.cells[7], r.cells[10]]);
+
+    const z8Arr = res.zone8 || [];
+    this.zone8Labels = [
+      (z8Arr[0] && z8Arr[0].label) || "Đề tài NCKH",
+      (z8Arr[1] && z8Arr[1].label) || "Hướng dẫn sinh viên NCKH",
+      (z8Arr[2] && z8Arr[2].label) || "Hoạt động khác"
+    ];
+    this.zoneData.v8 = [
+      (z8Arr[0] && z8Arr[0].value) || 0,
+      (z8Arr[1] && z8Arr[1].value) || 0,
+      (z8Arr[2] && z8Arr[2].value) || 0
+    ];
+
     this.switchZone("v1");
   },
 
@@ -41,6 +81,7 @@ window.DetailsModule = {
   },
 
   enableSaveBtn() {
+    if (this.isCurrentLocked) return;
     const btn = document.getElementById("btnSaveDetails");
     if (btn) {
       btn.disabled = false;
@@ -57,7 +98,6 @@ window.DetailsModule = {
   },
 
   switchZone(zoneKey) {
-    // Lưu trạng thái nhập liệu hiện tại trước khi chuyển tab vùng
     this.captureCurrentZoneInputs();
     this.activeZone = zoneKey;
 
@@ -71,10 +111,11 @@ window.DetailsModule = {
   renderActiveZone() {
     const body = document.getElementById("modalZonesBody");
     const z = this.activeZone;
+    const ro = this.isCurrentLocked ? "disabled" : "";
 
     if (z === "v1" || z === "v2") {
       const rows = this.zoneData[z] || [];
-      const addBtnHtml = `
+      const addBtnHtml = this.isCurrentLocked ? "" : `
         <div style="margin-bottom:12px; display:flex; justify-content:space-between; align-items:center;">
           <strong>Danh sách lớp (${rows.length} dòng)</strong>
           <button type="button" class="btn-info" onclick="window.DetailsModule.openAddPopup()">➕ Thêm lớp từ TKB</button>
@@ -84,17 +125,19 @@ window.DetailsModule = {
       const cardsHtml = rows.map((r, idx) => `
         <div class="zone-card" data-row-idx="${idx}">
           <div class="zone-card-grid">
-            <div><label>Mã chữ</label><input type="text" data-field="0" value="${r[0] || ''}"></div>
-            <div><label>Mã số</label><input type="text" data-field="1" value="${r[1] || ''}"></div>
-            <div><label>Khối lớp</label><input type="text" data-field="2" value="${r[2] || ''}"></div>
-            <div><label>Loại lớp</label><input type="text" data-field="3" value="${r[3] || ''}"></div>
-            <div><label>Học kỳ</label><input type="text" data-field="4" value="${r[4] || ''}"></div>
-            <div><label>${z === 'v1' ? 'Số SV' : 'Số SV / ĐA'}</label><input type="number" data-field="5" value="${r[5] || ''}"></div>
-            <div><label>${z === 'v1' ? 'Hệ số' : 'Số giờ'}</label><input type="number" step="0.1" data-field="6" value="${r[6] || ''}"></div>
-            <div><label>${z === 'v1' ? 'Số giờ' : 'Hệ số'}</label><input type="number" step="0.1" data-field="7" value="${r[7] || ''}"></div>
-            <div>
-              <button type="button" class="btn-logout" style="width:100%;" onclick="window.DetailsModule.removeZoneCard('${z}', ${idx})">🗑️ Xóa</button>
-            </div>
+            <div><label>Mã chữ</label><input ${ro} type="text" data-field="0" value="${r[0] || ''}"></div>
+            <div><label>Mã số</label><input ${ro} type="text" data-field="1" value="${r[1] || ''}"></div>
+            <div><label>Khối lớp</label><input ${ro} type="text" data-field="2" value="${r[2] || ''}"></div>
+            <div><label>Loại lớp</label><input ${ro} type="text" data-field="3" value="${r[3] || ''}"></div>
+            <div><label>Học kỳ</label><input ${ro} type="text" data-field="4" value="${r[4] || ''}"></div>
+            <div><label>${z === 'v1' ? 'Số SV' : 'Số SV / ĐA'}</label><input ${ro} type="number" data-field="5" value="${r[5] || ''}"></div>
+            <div><label>${z === 'v1' ? 'Hệ số' : 'Số giờ'}</label><input ${ro} type="number" step="0.1" data-field="6" value="${r[6] || ''}"></div>
+            <div><label>${z === 'v1' ? 'Số giờ' : 'Hệ số'}</label><input ${ro} type="number" step="0.1" data-field="7" value="${r[7] || ''}"></div>
+            ${this.isCurrentLocked ? "" : `
+              <div>
+                <button type="button" class="btn-logout" style="width:100%;" onclick="window.DetailsModule.removeZoneCard('${z}', ${idx})">🗑️ Xóa</button>
+              </div>
+            `}
           </div>
         </div>
       `).join("");
@@ -105,53 +148,29 @@ window.DetailsModule = {
       body.innerHTML = rows.map((r, idx) => `
         <div class="zone-card" data-row-idx="${idx}">
           <div class="zone-card-grid">
-            <div><label>Mã chữ</label><input type="text" data-field="0" value="${r[0] || ''}"></div>
-            <div><label>Mã số</label><input type="text" data-field="1" value="${r[1] || ''}"></div>
-            <div><label>Khối lớp</label><input type="text" data-field="2" value="${r[2] || ''}"></div>
-            <div><label>Loại lớp</label><input type="text" data-field="3" value="${r[3] || ''}"></div>
-            <div><label>Học kỳ</label><input type="text" data-field="4" value="${r[4] || ''}"></div>
-            <div><label>Số lượng / Giờ</label><input type="number" step="0.5" data-field="5" value="${r[5] || ''}"></div>
-            <div>
-              <button type="button" class="btn-logout" style="width:100%;" onclick="window.DetailsModule.removeZoneCard('${z}', ${idx})">🗑️ Xóa</button>
-            </div>
+            <div><label>Mã chữ</label><input ${ro} type="text" data-field="0" value="${r[0] || ''}"></div>
+            <div><label>Mã số</label><input ${ro} type="text" data-field="1" value="${r[1] || ''}"></div>
+            <div><label>Khối lớp</label><input ${ro} type="text" data-field="2" value="${r[2] || ''}"></div>
+            <div><label>Loại lớp</label><input ${ro} type="text" data-field="3" value="${r[3] || ''}"></div>
+            <div><label>Học kỳ</label><input ${ro} type="text" data-field="4" value="${r[4] || ''}"></div>
+            <div><label>Số bài / Số đề</label><input ${ro} type="number" step="0.5" data-field="5" value="${r[5] || ''}"></div>
+            ${this.isCurrentLocked ? "" : `
+              <div>
+                <button type="button" class="btn-logout" style="width:100%;" onclick="window.DetailsModule.removeZoneCard('${z}', ${idx})">🗑️ Xóa</button>
+              </div>
+            `}
           </div>
         </div>
       `).join("") || '<div style="color:#888; padding:20px; text-align:center;">Không có dữ liệu trong vùng này.</div>';
     } else if (z === "v58") {
-      const v5 = (this.zoneData.v5 && this.zoneData.v5[0]) || ["", "", ""];
-      const v6 = (this.zoneData.v6 && this.zoneData.v6[0]) || ["", ""];
-      const v7 = (this.zoneData.v7 && this.zoneData.v7[0]) || ["", ""];
-      const v8 = this.zoneData.v8 || { N262: "", N263: "", N264: "" };
-
+      const v8 = this.zoneData.v8 || [0, 0, 0];
       body.innerHTML = `
         <div class="zone-card">
-          <h4>Vùng 5: Coi thi (HK1 / HK2 / Hè)</h4>
-          <div class="zone-card-grid" style="margin-top:8px;">
-            <div><label>Học kỳ 1</label><input type="number" id="inp_v5_0" value="${v5[0] || ''}"></div>
-            <div><label>Học kỳ 2</label><input type="number" id="inp_v5_1" value="${v5[1] || ''}"></div>
-            <div><label>Học kỳ Hè</label><input type="number" id="inp_v5_2" value="${v5[2] || ''}"></div>
-          </div>
-        </div>
-        <div class="zone-card">
-          <h4>Vùng 6: Sinh hoạt công dân / Chào cờ</h4>
-          <div class="zone-card-grid" style="margin-top:8px;">
-            <div><label>Học kỳ 1</label><input type="number" id="inp_v6_0" value="${v6[0] || ''}"></div>
-            <div><label>Học kỳ 2</label><input type="number" id="inp_v6_1" value="${v6[1] || ''}"></div>
-          </div>
-        </div>
-        <div class="zone-card">
-          <h4>Vùng 7: Cố vấn học tập</h4>
-          <div class="zone-card-grid" style="margin-top:8px;">
-            <div><label>Học kỳ 1</label><input type="number" id="inp_v7_0" value="${v7[0] || ''}"></div>
-            <div><label>Học kỳ 2</label><input type="number" id="inp_v7_1" value="${v7[1] || ''}"></div>
-          </div>
-        </div>
-        <div class="zone-card">
-          <h4>Vùng 8: Nghiên cứu khoa học (NCKH)</h4>
-          <div class="zone-card-grid" style="margin-top:8px;">
-            <div><label>Chỉ tiêu NCKH 1 (N262)</label><input type="number" step="0.5" id="inp_v8_262" value="${v8.N262 || ''}"></div>
-            <div><label>Chỉ tiêu NCKH 2 (N263)</label><input type="number" step="0.5" id="inp_v8_263" value="${v8.N263 || ''}"></div>
-            <div><label>Chỉ tiêu NCKH 3 (N264)</label><input type="number" step="0.5" id="inp_v8_264" value="${v8.N264 || ''}"></div>
+          <h4>Vùng 8: Nghiên cứu khoa học & Hoạt động khác (Ô cố định N262:N264)</h4>
+          <div class="zone-card-grid" style="margin-top:12px;">
+            <div><label>${this.zone8Labels[0]}</label><input ${ro} type="number" step="0.5" id="inp_v8_0" value="${v8[0] ?? 0}"></div>
+            <div><label>${this.zone8Labels[1]}</label><input ${ro} type="number" step="0.5" id="inp_v8_1" value="${v8[1] ?? 0}"></div>
+            <div><label>${this.zone8Labels[2]}</label><input ${ro} type="number" step="0.5" id="inp_v8_2" value="${v8[2] ?? 0}"></div>
           </div>
         </div>
       `;
@@ -177,16 +196,13 @@ window.DetailsModule = {
         this.zoneData[z] = updated;
       }
     } else if (z === "v58") {
-      const el50 = document.getElementById("inp_v5_0");
-      if (el50) {
-        this.zoneData.v5 = [[el50.value, document.getElementById("inp_v5_1").value, document.getElementById("inp_v5_2").value]];
-        this.zoneData.v6 = [[document.getElementById("inp_v6_0").value, document.getElementById("inp_v6_1").value]];
-        this.zoneData.v7 = [[document.getElementById("inp_v7_0").value, document.getElementById("inp_v7_1").value]];
-        this.zoneData.v8 = {
-          N262: document.getElementById("inp_v8_262").value,
-          N263: document.getElementById("inp_v8_263").value,
-          N264: document.getElementById("inp_v8_264").value
-        };
+      const el0 = document.getElementById("inp_v8_0");
+      if (el0) {
+        this.zoneData.v8 = [
+          el0.value,
+          document.getElementById("inp_v8_1").value,
+          document.getElementById("inp_v8_2").value
+        ];
       }
     }
   },
@@ -195,7 +211,6 @@ window.DetailsModule = {
     this.captureCurrentZoneInputs();
     this.zoneData[zoneKey].splice(idx, 1);
     this.renderActiveZone();
-    // ⚡ FIX LỖI KẸT NÚT LƯU: Bật sáng nút Cập nhật ngay khi xóa thẻ
     this.enableSaveBtn();
   },
 
@@ -205,7 +220,20 @@ window.DetailsModule = {
       const sel = document.getElementById("catalogSelect");
       sel.innerHTML = "<option>⏳ Đang tải danh mục lớp từ TKB...</option>";
       const res = await window.GasApi.call("getCompressedTkbCatalog", {});
-      this.tkbCatalogCache = (res && res.success) ? res.data : [];
+      // Backend trả về res.items dạng mảng nén 12 cột: [HK, MaChu, MaSo, TenMon, SoTC, KhoiLop, LoaiLop, MaGV, TenGV, SoGio, SoSV, HeSo]
+      const rawItems = (res && res.success) ? (res.items || []) : [];
+      this.tkbCatalogCache = rawItems.map(arr => ({
+        hocky: arr[0] || "",
+        maChu: arr[1] || "",
+        maSo: arr[2] || "",
+        tenMon: arr[3] || "",
+        soTC: arr[4] || 0,
+        khoi: arr[5] || "",
+        loai: arr[6] || "LEC",
+        gio: arr[9] || 0,
+        sv: arr[10] || 0,
+        heSo: arr[11] || 1.0
+      }));
     }
     this.filterCatalog();
   },
@@ -217,12 +245,12 @@ window.DetailsModule = {
   filterCatalog() {
     const q = (document.getElementById("catalogSearchInput").value || "").toLowerCase().trim();
     const list = (this.tkbCatalogCache || []).filter(item =>
-      `${item.maChu} ${item.maSo} ${item.khoi}`.toLowerCase().includes(q)
+      `${item.maChu} ${item.maSo} ${item.khoi} ${item.tenMon}`.toLowerCase().includes(q)
     ).slice(0, 100);
 
     const sel = document.getElementById("catalogSelect");
     sel.innerHTML = list.map((item, i) =>
-      `<option value="${i}" data-json='${JSON.stringify(item)}'>[${item.hocky}] ${item.maChu} ${item.maSo} - Khối: ${item.khoi} (${item.loai})</option>`
+      `<option value="${i}" data-json='${JSON.stringify(item).replace(/'/g, "&#39;")}'>[${item.hocky}] ${item.maChu} ${item.maSo} - Khối: ${item.khoi} (${item.loai})</option>`
     ).join("");
   },
 
@@ -264,86 +292,70 @@ window.DetailsModule = {
     this.zoneData[z].push(newRow);
     this.closeAddPopup();
     this.switchZone(z);
-    // ⚡ FIX LỖI KẸT NÚT LƯU: Bật sáng nút Cập nhật ngay khi thêm thẻ mới
     this.enableSaveBtn();
   },
 
+  /**
+   * Chuyển đổi mảng thẻ Frontend sang mảng 18 cột (A..R) của sheet cá nhân Backend
+   * B=1(MaChu), C=2(MaSo), F=5(Khoi), G=6(Loai), H=7(HK), I=8(SV_V1), J=9(DV_V2), K=10(Gio), L=11(HeSo)
+   */
+  buildSheetRowsForZone(zoneKey) {
+    const rows = this.zoneData[zoneKey] || [];
+    return rows.map(r => {
+      const sheetRow = new Array(18).fill("");
+      sheetRow[1] = r[0] || "";
+      sheetRow[2] = r[1] || "";
+      sheetRow[5] = r[2] || "";
+      sheetRow[6] = r[3] || "";
+      sheetRow[7] = r[4] || "";
+
+      if (zoneKey === "v1") {
+        sheetRow[8] = r[5] || "";
+        sheetRow[11] = r[6] || "";
+        sheetRow[10] = r[7] || "";
+      } else if (zoneKey === "v2") {
+        sheetRow[9] = r[5] || "";
+        sheetRow[10] = r[6] || "";
+        sheetRow[11] = r[7] || "";
+      } else {
+        sheetRow[10] = r[5] || "";
+      }
+      return sheetRow;
+    });
+  },
+
   async saveAllChanges() {
+    if (this.isCurrentLocked) return;
     this.captureCurrentZoneInputs();
+
     const btn = document.getElementById("btnSaveDetails");
     btn.disabled = true;
     btn.innerText = "⏳ Đang lưu...";
 
-    // Chuyển đổi dữ liệu mảng sang cấu trúc { colIndex, value } khớp với Backend
-    const mapZone1 = (this.zoneData.v1 || []).map(r => [
-      { colIndex: 2, value: r[0] }, { colIndex: 3, value: r[1] },
-      { colIndex: 6, value: r[2] }, { colIndex: 7, value: r[3] },
-      { colIndex: 8, value: r[4] }, { colIndex: 9, value: r[5] },
-      { colIndex: 12, value: r[6] }, { colIndex: 11, value: r[7] }
-    ]);
-
-    const mapZone2 = (this.zoneData.v2 || []).map(r => [
-      { colIndex: 2, value: r[0] }, { colIndex: 3, value: r[1] },
-      { colIndex: 6, value: r[2] }, { colIndex: 7, value: r[3] },
-      { colIndex: 8, value: r[4] }, { colIndex: 10, value: r[5] },
-      { colIndex: 11, value: r[6] }, { colIndex: 12, value: r[7] }
-    ]);
-
-    const mapZone34 = (arr) => (arr || []).map(r => [
-      { colIndex: 2, value: r[0] }, { colIndex: 3, value: r[1] },
-      { colIndex: 6, value: r[2] }, { colIndex: 7, value: r[3] },
-      { colIndex: 8, value: r[4] }, { colIndex: 11, value: r[5] }
-    ]);
-
+    // Khớp đúng action saveTeacherDetails của Backend (tự động ghi file cá nhân & đồng bộ về TKB tổng)
     const payload = {
       maGV: this.currentMaGV,
-      v1: mapZone1,
-      v2: mapZone2,
-      v3: mapZone34(this.zoneData.v3),
-      v4: mapZone34(this.zoneData.v4),
-      v5: this.zoneData.v5,
-      v6: this.zoneData.v6,
-      v7: this.zoneData.v7,
-      v8: this.zoneData.v8
+      zones: {
+        zone_1: this.buildSheetRowsForZone("v1"),
+        zone_2: this.buildSheetRowsForZone("v2"),
+        zone_3: this.buildSheetRowsForZone("v3"),
+        zone_4: this.buildSheetRowsForZone("v4")
+      },
+      zone8: this.zoneData.v8
     };
 
-    // Chạy song song 2 luồng cập nhật: File riêng GV & TKB Tổng
-    const [resFile, resTkb] = await Promise.all([
-      window.GasApi.call("saveFrontendToFileRiengGV", payload),
-      window.GasApi.call("syncFrontendToTkbTong", payload)
-    ]);
-
+    const res = await window.GasApi.call("saveTeacherDetails", payload);
     btn.innerText = "💾 CẬP NHẬT";
 
-    if (resFile && resFile.success && resTkb && resTkb.success) {
-      alert("✅ Đã cập nhật thành công bảng kê cá nhân và đồng bộ lên TKB Tổng!");
+    if (res && res.success) {
+      alert(`✅ ${res.message}\nTổng giờ quy chuẩn mới: ${Number(res.totalQuyChuan || 0).toFixed(2)}`);
       this.disableSaveBtn();
-      if (resFile.updatedData) {
-        window.TeachersModule.allTeachers = resFile.updatedData;
-        window.TeachersModule.filterTeachers();
+      if (window.TeachersModule) {
+        window.TeachersModule.reloadTeachersList();
       }
     } else {
       this.enableSaveBtn();
-      alert("⚠️ Cảnh báo lưu dữ liệu:\n- File riêng: " + (resFile?.message || "OK") + "\n- TKB Tổng: " + (resTkb?.message || "OK"));
+      alert("❌ " + (res ? res.message : "Lưu dữ liệu thất bại!"));
     }
-  },
-
-  showLockNoticePopup() {
-    const old = document.getElementById("lockNoticePopup");
-    if (old) old.remove();
-
-    document.body.insertAdjacentHTML("beforeend", `
-      <div id="lockNoticePopup" onclick="this.remove()" style="position:fixed; inset:0; background:rgba(0,0,0,0.55); display:flex; align-items:center; justify-content:center; z-index:99999;">
-        <div onclick="event.stopPropagation()" style="background:#fff; padding:28px 24px; border-radius:12px; max-width:400px; width:90%; text-align:center;">
-          <div style="font-size:44px; margin-bottom:10px;">🔒</div>
-          <h3 style="color:#d93025; margin-bottom:12px;">Bảng kê đang bị KHÓA</h3>
-          <p style="font-size:14px; color:#3c4043; line-height:1.6; margin-bottom:20px;">
-            Bảng kê chi tiết của bạn hiện đang ở trạng thái <strong>KHÓA (LOCK)</strong>.<br>
-            Vui lòng liên hệ <strong>Trưởng Bộ môn</strong> hoặc <strong>Admin</strong> để mở khóa.
-          </p>
-          <button type="button" class="btn-primary" style="background:#d93025;" onclick="document.getElementById('lockNoticePopup').remove()">Đã hiểu</button>
-        </div>
-      </div>
-    `);
   }
 };
