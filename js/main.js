@@ -10,17 +10,24 @@ window.AppMain = {
       panel.style.display = (panel.id === tabId) ? "block" : "none";
     });
 
-    // Tự động tải dữ liệu khi mở sang Tab Lớp học phần
-    if (tabId === "tab-classes" && window.CoursesModule.allClasses.length === 0) {
+    if (tabId === "tab-classes" && window.CoursesModule && window.CoursesModule.allClasses.length === 0) {
       window.CoursesModule.loadClasses();
+    }
+    if (tabId === "tab-dmhp" && window.CoursesModule && window.CoursesModule.dmhpMasterData.length === 0) {
+      window.CoursesModule.loadDmhp();
     }
   }
 };
 
 document.addEventListener("DOMContentLoaded", () => {
-  if (window.AuthSso && typeof window.AuthSso.init === "function") {
-    window.AuthSso.init();
+  const loginForm = document.getElementById("loginForm");
+  if (loginForm) {
+    loginForm.addEventListener("submit", (e) => window.AuthModule.handleManualLogin(e));
+  }
+
+  if (window.AuthModule && typeof window.AuthModule.init === "function") {
+    window.AuthModule.init();
   } else {
-    console.error("Không tìm thấy module AuthSso!");
+    console.error("Không tìm thấy module AuthModule!");
   }
 });
