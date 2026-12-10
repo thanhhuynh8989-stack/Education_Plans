@@ -29,12 +29,12 @@ window.GasApi = {
 
       const data = await response.json();
 
-      // Chỉ đá ra màn hình đăng nhập khi phiên thực sự hết hạn (không phải lúc đang gọi login)
-      if (data && data.expired && action !== "loginWithSSO" && action !== "loginManual") {
+      // Khớp đúng mã lỗi UNAUTHORIZED của Backend GAS
+      const isUnauthorized = data && (data.code === "UNAUTHORIZED" || data.expired === true);
+      if (isUnauthorized && action !== "loginSSO" && action !== "loginManual") {
         alert("⚠️ Phiên làm việc đã hết hạn. Vui lòng đăng nhập lại!");
-        if (window.AuthSso) {
-          window.AuthSso.clearSession();
-          window.AuthSso.showLoginScreen();
+        if (window.AuthModule) {
+          window.AuthModule.logout(true);
         }
         return data;
       }
