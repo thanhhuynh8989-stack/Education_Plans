@@ -65,10 +65,11 @@ body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-
   display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 16px;
 }
 .search-filters { display: flex; gap: 10px; flex-wrap: wrap; flex: 1; }
-.search-filters input, .search-filters select {
-  padding: 9px 12px; border: 1px solid var(--border-color); border-radius: 8px; font-size: 14px; min-width: 200px;
+.search-filters input, .search-filters select, .toolbar-card input[type="text"] {
+  padding: 9px 12px; border: 1px solid var(--border-color); border-radius: 8px; font-size: 14px; min-width: 220px;
 }
 .batch-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.badge-info { background: #e8f0fe; color: #1967d2; padding: 6px 12px; border-radius: 8px; font-size: 13px; font-weight: 600; }
 
 /* BUTTONS */
 button { font-family: inherit; transition: 0.15s ease; }
@@ -132,6 +133,7 @@ button { font-family: inherit; transition: 0.15s ease; }
 .modal-header {
   padding: 14px 20px; border-bottom: 1px solid var(--border-color); display: flex; justify-content: space-between; align-items: center;
 }
+.modal-sub { font-size: 12px; color: var(--text-muted); display: block; margin-top: 2px; }
 .modal-header-actions { display: flex; gap: 10px; align-items: center; }
 .btn-save-active { background: var(--success); color: #fff; border: none; padding: 9px 18px; border-radius: 8px; font-weight: 700; cursor: pointer; }
 .btn-save-disabled { background: #dadce0; color: #80868b; border: none; padding: 9px 18px; border-radius: 8px; font-weight: 700; cursor: not-allowed; }
