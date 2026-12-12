@@ -6,9 +6,35 @@ window.AuthModule = {
   _ssoInProgress: false,
   _initialized: false,
 
+  // Chỉ nhận định dạng Mã GV hợp lệ (viết liền, không dấu, không khoảng trắng)
+  isValidMaGvFormat(val) {
+    if (!val) return false;
+    const str = String(val).trim();
+    return /^[a-zA-Z0-9._-]{2,30}$/.test(str);
+  },
+
+  extractMaGvFromPayload(obj) {
+    if (!obj || typeof obj !== "object") return "";
+    // Ưu tiên các trường chứa Mã tài khoản, tránh lấy nhầm trường user/name/hoTen
+    const candidates = [
+      obj.maGV,
+      obj.ma_gv,
+      obj.userCode,
+      obj.username,
+      obj.account,
+      obj.id
+    ];
+    for (const c of candidates) {
+      if (this.isValidMaGvFormat(c)) {
+        return String(c).trim();
+      }
+    }
+    return "";
+  },
+
   prefillMaGV(maGV) {
-    if (!maGV) return;
-    const cleanMa = String(maGV).trim().toUpperCase();
+    if (!this.isValidMaGvFormat(maGV)) return;
+    const cleanMa = String(maGV).trim();
     const inputMa = document.getElementById("loginMaGV");
     if (inputMa && !inputMa.value) {
       inputMa.value = cleanMa;
@@ -21,7 +47,7 @@ window.AuthModule = {
 
     const allowedOrigins = (window.APP_CONFIG && window.APP_CONFIG.ALLOWED_PARENT_ORIGINS) || [];
 
-    // 1. Lắng nghe gói tin postMessage từ SET@DTU (có xác thực Origin chống giả mạo)
+    // 1. Lắng nghe gói tin postMessage từ SET@DTU
     window.addEventListener("message", async (event) => {
       if (allowedOrigins.length > 0 && !allowedOrigins.includes(event.origin)) {
         return;
@@ -29,23 +55,29 @@ window.AuthModule = {
       const data = event.data;
       if (!data || typeof data !== "object") return;
 
-      if (data.maGV) {
-        this.prefillMaGV(data.maGV);
+      const resolvedMaGV = this.extractMaGvFromPayload(data);
+      if (resolvedMaGV) {
+        this.prefillMaGV(resolvedMaGV);
       }
 
       if (data.type === "SET_DTU_SSO") {
-        const maGV = data.maGV;
         const ts = data.timestamp || data.ts;
         const sig = data.signature || data.sig;
-        if (maGV && ts && sig && !this._ssoInProgress && !this.currentUser) {
-          await this.processSsoLogin(maGV, ts, sig);
+        if (resolvedMaGV && ts && sig && !this._ssoInProgress && !this.currentUser) {
+          await this.processSsoLogin(resolvedMaGV, ts, sig);
         }
       }
     });
 
-    // 2. Kiểm tra tham số SSO trên URL (?maGV=...&ts=...&sig=... hoặc timestamp/signature)
+    // 2. Kiểm tra tham số SSO trên URL
     const urlParams = new URLSearchParams(window.location.search);
-    const ssoMaGV = urlParams.get("maGV");
+    const urlObj = {
+      maGV: urlParams.get("maGV"),
+      ma_gv: urlParams.get("ma_gv"),
+      username: urlParams.get("username"),
+      userCode: urlParams.get("userCode")
+    };
+    const ssoMaGV = this.extractMaGvFromPayload(urlObj);
     const ssoTs = urlParams.get("timestamp") || urlParams.get("ts");
     const ssoSig = urlParams.get("signature") || urlParams.get("sig");
 
@@ -102,7 +134,6 @@ window.AuthModule = {
     if (errBox) errBox.innerText = "";
 
     try {
-      // Khớp chính xác action & tên tham số Backend (loginSSO: maGV, timestamp, signature)
       const res = await window.GasApi.call("loginSSO", {
         maGV: String(maGV).trim(),
         timestamp: Number(ts),
@@ -154,7 +185,6 @@ window.AuthModule = {
     if (errBox) errBox.innerText = "";
 
     try {
-      // Khớp chính xác action & payload Backend (loginManual: maGV, password)
       const res = await window.GasApi.call("loginManual", { maGV: u, password: p });
 
       if (btn) {
