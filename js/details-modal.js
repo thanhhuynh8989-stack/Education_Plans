@@ -1,5 +1,5 @@
 // ============================================================================
-// js/details-modal.js - MODAL CHI TIẾT BẢNG KÊ (ĐỒNG BỘ FORM THÊM MỚI V1..V4)
+// js/details-modal.js - MODAL CHI TIẾT BẢNG KÊ (FIX CỘT ĐỀ THI & DROPDOWN TKB)
 // ============================================================================
 
 window.DetailsModule = {
@@ -20,12 +20,12 @@ window.DetailsModule = {
   sourceFileName: "",
   fileUrl: "",
   catalogList: [],
+  isLoadingCatalog: false,
 
   init() {
     this.ensureZoneTabsStructure();
   },
 
-  // Đảm bảo thanh tab luôn có đủ 6 tab: v1, v2, v3, v4, v5, v6 (tự nâng cấp nếu HTML đang dùng v58)
   ensureZoneTabsStructure() {
     const v58Btn = document.querySelector('.zone-tab[data-zone="v58"]');
     if (v58Btn) {
@@ -44,7 +44,95 @@ window.DetailsModule = {
     }
   },
 
-  // Tạo bộ 3 mục cố định cho Vùng 5 (Coi thi, Sinh hoạt chuyên môn, Cố vấn học tập)
+  // Chuẩn hóa 1 dòng dữ liệu từ sheet TKB (bắt mọi biến thể tên cột từ backend)
+  normalizeCatalogRow(r) {
+    if (!r || typeof r !== "object") return null;
+    if (Array.isArray(r)) {
+      // Nếu backend trả mảng cột thô [A:Năm học, B:Học kỳ, C:Mã ngành, D:Mã số, E:Tên Môn học, F:Số TC, G:Khóa, H:Tên lớp, I:Mã hiệu, J:Ghi chú, K:Loại lớp...]
+      return {
+        hocKy: String(r[1] ?? "").trim(),
+        maChu: String(r[2] ?? "").trim().toUpperCase(),
+        maSo: String(r[3] ?? "").trim(),
+        tenMon: String(r[4] ?? "").trim(),
+        soTC: parseFloat(r[5]) || 0,
+        khoiLop: String(r[8] ?? r[6] ?? "").trim(),
+        loaiLop: String(r[10] ?? "").trim(),
+        soSV: parseFloat(r[18]) || 0,
+        soGio: parseFloat(r[19]) || 0,
+        heSoLop: 1,
+        heSoMon: 1
+      };
+    }
+
+    const maChu = String(
+      r.maChu ?? r.MaChu ?? r.maNganh ?? r.MaNganh ?? r.ma_chu ?? r.ma_nganh ?? r.C ?? ""
+    ).trim().toUpperCase();
+
+    const maSo = String(
+      r.maSo ?? r.MaSo ?? r.soHieu ?? r.SoHieu ?? r.ma_so ?? r.D ?? ""
+    ).trim();
+
+    const tenMon = String(
+      r.tenMon ?? r.TenMon ?? r.tenMonHoc ?? r.TenMonHoc ?? r.tenHocPhan ?? r.E ?? ""
+    ).trim();
+
+    const khoiLop = String(
+      r.khoiLop ?? r.KhoiLop ?? r.maHieu ?? r.MaHieu ?? r.lop ?? r.I ?? ""
+    ).trim();
+
+    const loaiLop = String(
+      r.loaiLop ?? r.LoaiLop ?? r.loaiHinh ?? r.K ?? ""
+    ).trim();
+
+    const hocKy = String(
+      r.hocKy ?? r.HocKy ?? r.hk ?? r.B ?? ""
+    ).trim();
+
+    const soTC = parseFloat(r.soTC ?? r.SoTC ?? r.soTinChi ?? r.F) || 0;
+    const soSV = parseFloat(r.soSV ?? r.soSinhVien) || 0;
+    const soGio = parseFloat(r.soGio ?? r.soGioYeuCau ?? r.T) || 0;
+    const heSoLop = parseFloat(r.heSoLop) || 1;
+    const heSoMon = parseFloat(r.heSoMon ?? r.heSo) || 1;
+
+    if (!maChu && !maSo && !tenMon) return null;
+    return { maChu, maSo, tenMon, soTC, khoiLop, loaiLop, hocKy, soSV, soGio, heSoLop, heSoMon };
+  },
+
+  async ensureCatalogLoaded(force = false) {
+    if (this.catalogList.length > 0 && !force) return this.catalogList;
+    if (this.isLoadingCatalog) return this.catalogList;
+
+    this.isLoadingCatalog = true;
+    try {
+      const res = await window.GasApi.call("getAllTkbClasses", {});
+      let rawArr = [];
+      if (Array.isArray(res)) {
+        rawArr = res;
+      } else if (res && typeof res === "object") {
+        if (Array.isArray(res.classes)) rawArr = res.classes;
+        else if (Array.isArray(res.data)) rawArr = res.data;
+        else if (res.data && Array.isArray(res.data.classes)) rawArr = res.data.classes;
+        else if (res.data && Array.isArray(res.data.rows)) rawArr = res.data.rows;
+        else if (Array.isArray(res.rows)) rawArr = res.rows;
+        else if (Array.isArray(res.list)) rawArr = res.list;
+        else if (Array.isArray(res.items)) rawArr = res.items;
+      }
+
+      this.catalogList = rawArr
+        .map(r => this.normalizeCatalogRow(r))
+        .filter(Boolean);
+
+      console.log(`📚 [TKB CATALOG] Đã nạp ${this.catalogList.length} dòng từ TKB.`);
+    } catch (e) {
+      console.error("❌ [TKB CATALOG] Lỗi tải danh mục TKB:", e);
+      this.catalogList = [];
+    } finally {
+      this.isLoadingCatalog = false;
+    }
+    return this.catalogList;
+  },
+
+  // Tạo bộ 3 mục cố định cho Vùng 5
   buildDefaultV5Items(rawList = []) {
     const findMatch = (keywords) => {
       return (rawList || []).find(item => {
@@ -221,15 +309,33 @@ window.DetailsModule = {
     }
 
     if (zoneKey === "v4") {
-      const candQc = parseFloat(raw.quyChuan) || 0;
-      let soDe = raw.soDe !== undefined
-        ? (parseFloat(raw.soDe) || 0)
-        : (raw.soLuong !== undefined ? (parseFloat(raw.soLuong) || 0) : (parseFloat(raw.soSV) || 0));
+      // Trên Phiếu Mẫu KL 01b (dòng 227-229):
+      // Cột I = Lần (1), Cột J = Đvt (Đề), Cột K = Số lượng (trống = 0), Cột L = Hệ số (0.8), Cột M = QUI CHUẨN (0.00)
+      let soDe = 0;
+      if (raw.soDe !== undefined && raw.soDe !== null && raw.soDe !== "") {
+        soDe = parseFloat(raw.soDe) || 0;
+      } else if (raw.soLuong !== undefined && raw.soLuong !== null && raw.soLuong !== "") {
+        soDe = parseFloat(raw.soLuong) || 0;
+      } else if (raw.K !== undefined && raw.K !== null && raw.K !== "") {
+        soDe = parseFloat(raw.K) || 0;
+      } else {
+        soDe = parseFloat(raw.soSV) || 0;
+      }
 
-      let heSo = parseFloat(raw.heSo ?? raw.heSoMon ?? raw.heSoLop);
+      let heSo = parseFloat(raw.L ?? raw.heSoMon ?? raw.heSo ?? raw.heSoLop);
       if (isNaN(heSo) || heSo <= 0) heSo = 0.8;
 
-      if (candQc === 0 && soDe === 1 && heSo === 1 && raw.soDe === undefined && raw.soLuong === undefined) {
+      // Bắt đúng trường hợp backend đọc nhầm Cột I (Lần = 1) thành soSV = 1 và gán heSo = 1, quyChuan = 1
+      // trong khi thực tế trên Phiếu cột K trống (Số đề = 0) và cột L = 0.8
+      const isMisreadFromSheet =
+        raw.soDe === undefined &&
+        raw.soLuong === undefined &&
+        raw.K === undefined &&
+        soDe === 1 &&
+        heSo === 1 &&
+        (String(raw.lanThi ?? "1") === "1");
+
+      if (isMisreadFromSheet) {
         soDe = 0;
         heSo = 0.8;
       }
@@ -276,6 +382,9 @@ window.DetailsModule = {
     this.currentMaGV = maGV;
     this.currentHoTen = hoTen || maGV;
     this.currentZone = "v1";
+
+    // Tải ngầm danh mục TKB song song ngay khi mở modal để dropdown Mã số sẵn sàng tức thì
+    this.ensureCatalogLoaded();
 
     const modal = document.getElementById("detailsModal");
     const titleEl = document.getElementById("modalTeacherTitle");
@@ -333,12 +442,6 @@ window.DetailsModule = {
       this.fileUrl = res.fileUrl || (teacherInGrid && teacherInGrid.fileUrl) || "";
       this.sourceType = res.sourceType || (this.fileUrl ? "FILE_THONG_KE_COT_T" : "TKB_MASTER");
       this.sourceFileName = res.sourceFileName || (this.fileUrl ? "File thống kê cá nhân (Cột T)" : "TKB Master");
-
-      console.group(`📊 [RENDER BẢNG KÊ] GV: ${maGV} (${this.currentHoTen})`);
-      console.log("Nguồn:", this.sourceType, "| File:", this.sourceFileName, "| Sheet:", res.sheetUsedName);
-      console.log("Zones:", this.zonesData);
-      if (Array.isArray(res.debugLogs)) res.debugLogs.forEach(l => console.log("  →", l));
-      console.groupEnd();
 
       this.updateZoneTabBadges();
       this.updateHeaderSummary();
@@ -457,16 +560,6 @@ window.DetailsModule = {
       : "Chỉnh sửa trực tiếp và bấm CẬP NHẬT để lưu.";
 
     subEl.textContent = `${lockNotice} • ${sourceBadge} • Tổng quy chuẩn: ${totalAll.toFixed(2)} giờ`;
-  },
-
-  async ensureCatalogLoaded() {
-    if (this.catalogList.length > 0) return;
-    try {
-      const res = await window.GasApi.call("getAllTkbClasses", {});
-      this.catalogList = (res && (res.classes || res.data)) ? (res.classes || res.data) : [];
-    } catch (e) {
-      this.catalogList = [];
-    }
   },
 
   // ==========================================================================
@@ -610,13 +703,13 @@ window.DetailsModule = {
     if (show) {
       const statusEl = document.getElementById("newZ_tkbStatus");
       if (this.catalogList.length === 0) {
-        if (statusEl) statusEl.textContent = "⏳ Đang tải danh mục TKB...";
-        await this.ensureCatalogLoaded();
+        if (statusEl) statusEl.textContent = "⏳ Đang tải dữ liệu TKB...";
+        await this.ensureCatalogLoaded(true);
       }
       if (statusEl) {
         statusEl.textContent = this.catalogList.length > 0
-          ? `✅ Đã nạp ${this.catalogList.length} dòng TKB`
-          : "";
+          ? `✅ TKB: ${this.catalogList.length} dòng`
+          : "⚠️ Chưa có dữ liệu TKB";
       }
       const maChuEl = document.getElementById("newZ_maChu");
       if (maChuEl && maChuEl.value.trim()) {
@@ -625,13 +718,14 @@ window.DetailsModule = {
     }
   },
 
-  // Bước 1: Nhập Mã chữ -> Cập nhật dropdown Mã số từ sheet TKB
-  onNewZoneMaChuInput() {
+  // Bước 1: Nhập Mã chữ -> Tự nạp TKB nếu chưa có & cập nhật dropdown Mã số
+  async onNewZoneMaChuInput() {
     const maChuVal = (document.getElementById("newZ_maChu")?.value || "").trim().toUpperCase();
     const maSoSel = document.getElementById("newZ_maSo");
     const loaiLopSel = document.getElementById("newZ_loaiLop");
     const khoiLopSel = document.getElementById("newZ_khoiLop");
     const tenMonEl = document.getElementById("newZ_tenMon");
+    const statusEl = document.getElementById("newZ_tkbStatus");
 
     if (!maSoSel) return;
 
@@ -643,11 +737,21 @@ window.DetailsModule = {
       return;
     }
 
-    const matchedRows = this.catalogList.filter(r => String(r.maChu || "").trim().toUpperCase() === maChuVal);
-    const uniqueMaSo = [...new Set(matchedRows.map(r => String(r.maSo || "").trim()).filter(Boolean))].sort();
+    if (this.catalogList.length === 0) {
+      maSoSel.innerHTML = `<option value="">⏳ Đang tải TKB...</option>`;
+      await this.ensureCatalogLoaded(true);
+      if (statusEl) {
+        statusEl.textContent = this.catalogList.length > 0
+          ? `✅ TKB: ${this.catalogList.length} dòng`
+          : "⚠️ Không tải được TKB";
+      }
+    }
+
+    const matchedRows = this.catalogList.filter(r => r.maChu === maChuVal);
+    const uniqueMaSo = [...new Set(matchedRows.map(r => r.maSo).filter(Boolean))].sort();
 
     if (uniqueMaSo.length === 0) {
-      maSoSel.innerHTML = `<option value="">-- Không tìm thấy Mã số trong TKB --</option>`;
+      maSoSel.innerHTML = `<option value="">-- Không có Mã số cho "${this.escapeHtml(maChuVal)}" --</option>`;
       if (loaiLopSel) loaiLopSel.innerHTML = `<option value="">-- Chọn Loại lớp --</option>`;
       if (khoiLopSel) khoiLopSel.innerHTML = `<option value="">-- Chọn Khối lớp --</option>`;
       return;
@@ -674,19 +778,16 @@ window.DetailsModule = {
     if (!maChuVal || !maSoVal) return;
 
     const matchedRows = this.catalogList.filter(r =>
-      String(r.maChu || "").trim().toUpperCase() === maChuVal &&
-      String(r.maSo || "").trim().toUpperCase() === maSoVal
+      r.maChu === maChuVal && r.maSo.toUpperCase() === maSoVal
     );
 
     if (matchedRows.length > 0) {
       const first = matchedRows[0];
       if (tenMonEl) tenMonEl.value = first.tenMon || "";
-      if (soTcEl && (first.soTC !== undefined || first.soTinChi !== undefined)) {
-        soTcEl.value = Number(first.soTC ?? first.soTinChi ?? 0);
-      }
+      if (soTcEl) soTcEl.value = Number(first.soTC || 0);
     }
 
-    const uniqueLoaiLop = [...new Set(matchedRows.map(r => String(r.loaiLop || "").trim()).filter(Boolean))];
+    const uniqueLoaiLop = [...new Set(matchedRows.map(r => r.loaiLop).filter(Boolean))];
     if (loaiLopSel) {
       loaiLopSel.innerHTML = `<option value="">-- Chọn Loại lớp (${uniqueLoaiLop.length}) --</option>` +
         uniqueLoaiLop.map(ll => `<option value="${this.escapeHtml(ll)}">${this.escapeHtml(ll)}</option>`).join("");
@@ -699,7 +800,7 @@ window.DetailsModule = {
     this.onNewZoneLoaiLopChange();
   },
 
-  // Bước 3: Chọn Loại lớp -> Cập nhật dropdown Khối lớp (Mã hiệu) hiện có của học phần & loại lớp đó
+  // Bước 3: Chọn Loại lớp -> Cập nhật dropdown Khối lớp (Mã hiệu)
   onNewZoneLoaiLopChange() {
     const maChuVal = (document.getElementById("newZ_maChu")?.value || "").trim().toUpperCase();
     const maSoVal = (document.getElementById("newZ_maSo")?.value || "").trim().toUpperCase();
@@ -709,13 +810,12 @@ window.DetailsModule = {
     if (!khoiLopSel || !maChuVal || !maSoVal) return;
 
     const matchedRows = this.catalogList.filter(r => {
-      const okMon = String(r.maChu || "").trim().toUpperCase() === maChuVal &&
-                    String(r.maSo || "").trim().toUpperCase() === maSoVal;
-      const okLoai = !loaiLopVal || String(r.loaiLop || "").trim().toUpperCase() === loaiLopVal;
+      const okMon = r.maChu === maChuVal && r.maSo.toUpperCase() === maSoVal;
+      const okLoai = !loaiLopVal || r.loaiLop.toUpperCase() === loaiLopVal;
       return okMon && okLoai;
     });
 
-    const uniqueKhoi = [...new Set(matchedRows.map(r => String(r.khoiLop || "").trim()).filter(Boolean))];
+    const uniqueKhoi = [...new Set(matchedRows.map(r => r.khoiLop).filter(Boolean))];
     khoiLopSel.innerHTML = `<option value="">-- Chọn Khối lớp (${uniqueKhoi.length}) --</option>` +
       uniqueKhoi.map(kl => `<option value="${this.escapeHtml(kl)}">${this.escapeHtml(kl)}</option>`).join("");
 
@@ -725,7 +825,7 @@ window.DetailsModule = {
     }
   },
 
-  // Bước 4: Chọn Khối lớp -> Tự cập nhật Học kỳ & gợi ý thông số Vùng 1 (nếu đang ở Vùng 1)
+  // Bước 4: Chọn Khối lớp -> Tự cập nhật Học kỳ & gợi ý thông số Vùng 1
   onNewZoneKhoiLopChange() {
     const maChuVal = (document.getElementById("newZ_maChu")?.value || "").trim().toUpperCase();
     const maSoVal = (document.getElementById("newZ_maSo")?.value || "").trim().toUpperCase();
@@ -736,29 +836,28 @@ window.DetailsModule = {
     if (!khoiLopVal) return;
 
     const hit = this.catalogList.find(r =>
-      String(r.maChu || "").trim().toUpperCase() === maChuVal &&
-      String(r.maSo || "").trim().toUpperCase() === maSoVal &&
-      (!loaiLopVal || String(r.loaiLop || "").trim().toUpperCase() === loaiLopVal) &&
-      String(r.khoiLop || "").trim().toUpperCase() === khoiLopVal
+      r.maChu === maChuVal &&
+      r.maSo.toUpperCase() === maSoVal &&
+      (!loaiLopVal || r.loaiLop.toUpperCase() === loaiLopVal) &&
+      r.khoiLop.toUpperCase() === khoiLopVal
     );
 
     if (!hit) return;
 
     if (hocKyEl && hit.hocKy) {
-      hocKyEl.value = String(hit.hocKy).trim();
+      hocKyEl.value = hit.hocKy;
     }
 
-    // Nếu đang thêm ở Vùng 1 thì tự động gợi ý Số SV, Hệ số môn, Số giờ từ dòng TKB khớp
     if (this.currentZone === "v1") {
       const soSvEl = document.getElementById("newZ_soSV");
       const hsMonEl = document.getElementById("newZ_heSoMon");
       const hsLopEl = document.getElementById("newZ_heSoLop");
       const soGioEl = document.getElementById("newZ_soGio");
 
-      if (soSvEl && hit.soSV !== undefined) soSvEl.value = Number(hit.soSV || 0);
-      if (hsMonEl) hsMonEl.value = Number(hit.heSoMon || hit.heSo || 1);
+      if (soSvEl) soSvEl.value = Number(hit.soSV || 0);
+      if (hsMonEl) hsMonEl.value = Number(hit.heSoMon || 1);
       if (hsLopEl) hsLopEl.value = Number(hit.heSoLop || 1);
-      if (soGioEl && hit.soGio !== undefined) soGioEl.value = Number(hit.soGio || 0);
+      if (soGioEl) soGioEl.value = Number(hit.soGio || 0);
     }
   },
 
@@ -784,7 +883,6 @@ window.DetailsModule = {
     this.updateZoneTabBadges();
     this.updateHeaderSummary();
 
-    // Form thêm mới dùng chung cấu trúc cho Vùng 1, 2, 3, 4; Vùng 5, 6 không có nút thêm
     let actionBtnHtml = "";
     if (!this.isLocked && ["v1", "v2", "v3", "v4"].includes(this.currentZone)) {
       const btnLabel = this.currentZone === "v1" ? "➕ Thêm lớp mới" : "➕ Thêm dòng mới";
@@ -1069,7 +1167,6 @@ window.DetailsModule = {
     });
   },
 
-  // Xác nhận thêm dòng mới cho cả Vùng 1, 2, 3, 4
   confirmInlineAddItem() {
     if (this.isLocked) return;
     if (!["v1", "v2", "v3", "v4"].includes(this.currentZone)) return;
@@ -1141,9 +1238,6 @@ window.DetailsModule = {
     this.enableSaveBtn();
   },
 
-  // ==========================================================================
-  // LƯU TOÀN BỘ DỮ LIỆU VỀ BACKEND
-  // ==========================================================================
   async saveAllChanges() {
     if (this.isLocked) {
       alert("Bảng kê đang bị KHÓA, không thể lưu!");
