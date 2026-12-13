@@ -45,6 +45,24 @@ const DetailsModal = {
         if (e.target === modal) this.close();
       });
     }
+
+    // Bảo đảm tương thích mọi kiểu gọi onclick từ HTML/TeachersGrid
+    if (typeof window.TeachersGrid !== "undefined" && !window.TeachersGrid.openDetailsModal) {
+      window.TeachersGrid.openDetailsModal = (maGV, hoTen) => this.open(maGV, hoTen);
+    }
+  },
+
+  // Alias tương thích ngược nếu HTML onclick gọi openDetailsModal / openModal
+  openDetailsModal(maGV, hoTen) {
+    return this.open(maGV, hoTen);
+  },
+
+  openModal(maGV, hoTen) {
+    return this.open(maGV, hoTen);
+  },
+
+  closeModal() {
+    return this.close();
   },
 
   async open(maGV, hoTen) {
@@ -56,10 +74,15 @@ const DetailsModal = {
     const subEl = document.getElementById("modalTeacherSub");
     const bodyEl = document.getElementById("modalClassesBody");
 
+    if (!modal) {
+      console.error("❌ Không tìm thấy phần tử #teacherModal trong DOM!");
+      return;
+    }
+
     modal.classList.remove("hidden");
-    titleEl.textContent = `Bảng kê: [${maGV}] ${this.currentHoTen}`;
-    subEl.textContent = "Đang tải dữ liệu từ File thống kê (Cột T) / TKB Master...";
-    bodyEl.innerHTML = `<div class="empty-state">⏳ Đang tải dữ liệu bảng kê...</div>`;
+    if (titleEl) titleEl.textContent = `Bảng kê: [${maGV}] ${this.currentHoTen}`;
+    if (subEl) subEl.textContent = "Đang tải dữ liệu từ File thống kê (Cột T) / TKB Master...";
+    if (bodyEl) bodyEl.innerHTML = `<div class="empty-state">⏳ Đang tải dữ liệu bảng kê...</div>`;
 
     try {
       const res = await GasApi.call("getTeacherDetails", { maGV });
@@ -90,7 +113,9 @@ const DetailsModal = {
         ? "🔒 BẢNG KÊ ĐANG KHÓA (Chỉ xem)"
         : "Chỉnh sửa trực tiếp và bấm CẬP NHẬT để lưu.";
 
-      subEl.textContent = `${lockNotice} • ${sourceBadge} • Tổng quy chuẩn: ${Number(res.totalQuyChuan || 0).toFixed(2)}`;
+      if (subEl) {
+        subEl.textContent = `${lockNotice} • ${sourceBadge} • Tổng quy chuẩn: ${Number(res.totalQuyChuan || 0).toFixed(2)}`;
+      }
 
       const btnSave = document.getElementById("btnSaveTeacherDetails");
       const btnAdd  = document.getElementById("btnAddFromTkb");
@@ -106,7 +131,9 @@ const DetailsModal = {
       this.renderClasses();
     } catch (err) {
       console.error("❌ [LỖI RENDER BẢNG KÊ]:", err);
-      bodyEl.innerHTML = `<div class="empty-state" style="color:var(--danger)">❌ Lỗi tải bảng kê: ${this.escapeHtml(err.message)}</div>`;
+      if (bodyEl) {
+        bodyEl.innerHTML = `<div class="empty-state" style="color:var(--danger)">❌ Lỗi tải bảng kê: ${this.escapeHtml(err.message)}</div>`;
+      }
     }
   },
 
@@ -143,6 +170,7 @@ const DetailsModal = {
 
   renderClasses() {
     const bodyEl = document.getElementById("modalClassesBody");
+    if (!bodyEl) return;
     this.updateHeaderSummary();
 
     if (!this.classes || this.classes.length === 0) {
@@ -225,7 +253,6 @@ const DetailsModal = {
       `;
     }).join("");
 
-    // Gắn sự kiện cập nhật dữ liệu khi chỉnh sửa ô input
     bodyEl.querySelectorAll(".cls-field").forEach(input => {
       input.addEventListener("input", (e) => {
         const card = e.target.closest(".class-item-card");
@@ -244,7 +271,6 @@ const DetailsModal = {
       });
     });
 
-    // Gắn sự kiện xóa dòng
     bodyEl.querySelectorAll(".btn-remove-cls").forEach(btn => {
       btn.addEventListener("click", (e) => {
         const idx = Number(e.currentTarget.dataset.idx);
@@ -281,7 +307,6 @@ const DetailsModal = {
         }
       });
     } else {
-      // Fallback thêm 1 dòng trống nếu chưa mở TkbPicker
       this.classes.push({
         maChu: "", maSo: "", tenMon: "", khoiLop: "", loaiLop: "LEC",
         hocKy: "1", soSV: 0, heSoLop: 1, heSoMon: 1, heSo: 1, soGio: 0, quyChuan: 0
@@ -332,7 +357,6 @@ const DetailsModal = {
 
       alert("✅ " + (res.message || "Đã lưu bảng kê thành công!"));
 
-      // Làm mới danh sách tổng quan ngoài Dashboard nếu có
       if (typeof TeachersGrid !== "undefined" && typeof TeachersGrid.load === "function") {
         TeachersGrid.load();
       }
@@ -356,3 +380,7 @@ const DetailsModal = {
       .replace(/'/g, "&#39;");
   }
 };
+
+// Gắn ra phạm vi toàn cục (window) để mọi nút onclick đều gọi được
+window.DetailsModal = DetailsModal;
+window.openDetailsModal = (maGV, hoTen) => DetailsModal.open(maGV, hoTen);
