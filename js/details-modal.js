@@ -1,8 +1,8 @@
 // ============================================================================
-// js/details-modal.js - MODAL CHI TIẾT BẢNG KÊ GIẢNG VIÊN & ĐỒNG BỘ
+// js/details-modal.js - MODAL CHI TIẾT BẢNG KÊ GIẢNG VIÊN & ĐỒNG BỘ (DetailsModule)
 // ============================================================================
 
-const DetailsModal = {
+window.DetailsModule = {
   currentMaGV: null,
   currentHoTen: "",
   isLocked: false,
@@ -14,7 +14,7 @@ const DetailsModal = {
   init() {
     const btnClose = document.getElementById("btnCloseTeacherModal");
     if (btnClose) {
-      btnClose.addEventListener("click", () => this.close());
+      btnClose.addEventListener("click", () => this.closeModal());
     }
 
     const btnSave = document.getElementById("btnSaveTeacherDetails");
@@ -30,42 +30,25 @@ const DetailsModal = {
     const btnExport = document.getElementById("btnExportTeacherExcel");
     if (btnExport) {
       btnExport.addEventListener("click", () => {
-        if (typeof ExportExcel !== "undefined") {
-          ExportExcel.openPreview(this.currentMaGV, this.currentHoTen, this.classes);
+        const exporter = window.ExportModule || window.ExportExcel;
+        if (exporter && typeof exporter.openPreview === "function") {
+          exporter.openPreview(this.currentMaGV, this.currentHoTen, this.classes);
         } else {
-          alert("Chưa nạp module ExportExcel!");
+          alert("Chưa nạp module xuất Excel!");
         }
       });
     }
 
-    // Đóng modal khi bấm ra ngoài vùng nội dung
     const modal = document.getElementById("teacherModal");
     if (modal) {
       modal.addEventListener("click", (e) => {
-        if (e.target === modal) this.close();
+        if (e.target === modal) this.closeModal();
       });
     }
-
-    // Bảo đảm tương thích mọi kiểu gọi onclick từ HTML/TeachersGrid
-    if (typeof window.TeachersGrid !== "undefined" && !window.TeachersGrid.openDetailsModal) {
-      window.TeachersGrid.openDetailsModal = (maGV, hoTen) => this.open(maGV, hoTen);
-    }
   },
 
-  // Alias tương thích ngược nếu HTML onclick gọi openDetailsModal / openModal
-  openDetailsModal(maGV, hoTen) {
-    return this.open(maGV, hoTen);
-  },
-
-  openModal(maGV, hoTen) {
-    return this.open(maGV, hoTen);
-  },
-
-  closeModal() {
-    return this.close();
-  },
-
-  async open(maGV, hoTen) {
+  // Hàm chính được gọi từ TeachersModule: window.DetailsModule.openDetailsModal(maGV, hoTen)
+  async openDetailsModal(maGV, hoTen) {
     this.currentMaGV = maGV;
     this.currentHoTen = hoTen || maGV;
 
@@ -80,12 +63,13 @@ const DetailsModal = {
     }
 
     modal.classList.remove("hidden");
+    modal.style.display = "flex";
     if (titleEl) titleEl.textContent = `Bảng kê: [${maGV}] ${this.currentHoTen}`;
     if (subEl) subEl.textContent = "Đang tải dữ liệu từ File thống kê (Cột T) / TKB Master...";
-    if (bodyEl) bodyEl.innerHTML = `<div class="empty-state">⏳ Đang tải dữ liệu bảng kê...</div>`;
+    if (bodyEl) bodyEl.innerHTML = `<div class="empty-state" style="padding:20px; text-align:center;">⏳ Đang tải dữ liệu bảng kê...</div>`;
 
     try {
-      const res = await GasApi.call("getTeacherDetails", { maGV });
+      const res = await window.GasApi.call("getTeacherDetails", { maGV });
       this.isLocked = Boolean(res.isLocked);
       this.classes = Array.isArray(res.classes) ? res.classes : [];
       this.sourceType = res.sourceType || "UNKNOWN";
@@ -132,14 +116,25 @@ const DetailsModal = {
     } catch (err) {
       console.error("❌ [LỖI RENDER BẢNG KÊ]:", err);
       if (bodyEl) {
-        bodyEl.innerHTML = `<div class="empty-state" style="color:var(--danger)">❌ Lỗi tải bảng kê: ${this.escapeHtml(err.message)}</div>`;
+        bodyEl.innerHTML = `<div class="empty-state" style="color:#d93025; padding:20px;">❌ Lỗi tải bảng kê: ${this.escapeHtml(err.message)}</div>`;
       }
     }
   },
 
-  close() {
+  open(maGV, hoTen) {
+    return this.openDetailsModal(maGV, hoTen);
+  },
+
+  closeModal() {
     const modal = document.getElementById("teacherModal");
-    if (modal) modal.classList.add("hidden");
+    if (modal) {
+      modal.classList.add("hidden");
+      modal.style.display = "none";
+    }
+  },
+
+  close() {
+    return this.closeModal();
   },
 
   calcRowQuyChuan(c) {
@@ -175,7 +170,7 @@ const DetailsModal = {
 
     if (!this.classes || this.classes.length === 0) {
       bodyEl.innerHTML = `
-        <div class="empty-state">
+        <div class="empty-state" style="padding:20px; text-align:center; color:#64748b;">
           Chưa có lớp học phần nào trong bảng kê của giảng viên này.
           ${this.isLocked ? "" : "<br/>Bấm <b>+ Thêm lớp từ TKB</b> để nạp lớp giảng dạy."}
         </div>`;
@@ -190,9 +185,9 @@ const DetailsModal = {
       const quyChuan = this.calcRowQuyChuan({ ...c, heSoLop: hsLop, heSoMon: hsMon });
 
       return `
-        <div class="class-item-card" data-idx="${idx}" style="border:1px solid var(--border); border-radius:10px; padding:12px; margin-bottom:10px; background:#fff;">
+        <div class="class-item-card" data-idx="${idx}" style="border:1px solid #e2e8f0; border-radius:10px; padding:12px; margin-bottom:10px; background:#fff;">
           <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; border-bottom:1px dashed #e2e8f0; padding-bottom:6px;">
-            <span style="font-weight:700; color:var(--primary); font-size:13px;">
+            <span style="font-weight:700; color:#1d4ed8; font-size:13px;">
               #${idx + 1} • ${this.escapeHtml(c.maChu || "")}${this.escapeHtml(c.maSo || "")} — ${this.escapeHtml(c.tenMon || "(Chưa có tên môn)")}
             </span>
             <span style="font-weight:700; color:#0f766e; background:#f0fdfa; padding:2px 8px; border-radius:6px; font-size:12px;">
@@ -243,7 +238,7 @@ const DetailsModal = {
             </div>
             <div>
               ${this.isLocked ? "" : `
-                <button type="button" class="btn btn-danger btn-remove-cls" data-idx="${idx}" style="width:100%; padding:7px 10px;">
+                <button type="button" class="btn btn-danger btn-remove-cls" data-idx="${idx}" style="width:100%; padding:7px 10px; background:#fee2e2; color:#dc2626; border:1px solid #fecaca; border-radius:6px; cursor:pointer; font-weight:600;">
                   🗑️ Xóa
                 </button>
               `}
@@ -282,8 +277,9 @@ const DetailsModal = {
 
   async openTkbPicker() {
     if (this.isLocked) return;
-    if (typeof TkbPicker !== "undefined") {
-      TkbPicker.open((selectedClasses) => {
+    const picker = window.TkbPickerModule || window.TkbPicker;
+    if (picker && typeof picker.open === "function") {
+      picker.open((selectedClasses) => {
         if (Array.isArray(selectedClasses) && selectedClasses.length > 0) {
           selectedClasses.forEach(item => {
             const hs = parseFloat(item.heSo) || 1;
@@ -343,7 +339,7 @@ const DetailsModal = {
         };
       });
 
-      const res = await GasApi.call("saveTeacherDetails", {
+      const res = await window.GasApi.call("saveTeacherDetails", {
         maGV: this.currentMaGV,
         classes: payloadClasses
       });
@@ -357,8 +353,8 @@ const DetailsModal = {
 
       alert("✅ " + (res.message || "Đã lưu bảng kê thành công!"));
 
-      if (typeof TeachersGrid !== "undefined" && typeof TeachersGrid.load === "function") {
-        TeachersGrid.load();
+      if (window.TeachersModule && typeof window.TeachersModule.reloadTeachersList === "function") {
+        window.TeachersModule.reloadTeachersList();
       }
     } catch (err) {
       console.error("❌ [LỖI LƯU BẢNG KÊ]:", err);
@@ -381,6 +377,5 @@ const DetailsModal = {
   }
 };
 
-// Gắn ra phạm vi toàn cục (window) để mọi nút onclick đều gọi được
-window.DetailsModal = DetailsModal;
-window.openDetailsModal = (maGV, hoTen) => DetailsModal.open(maGV, hoTen);
+// Alias dự phòng
+window.DetailsModal = window.DetailsModule;
