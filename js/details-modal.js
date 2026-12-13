@@ -1,5 +1,5 @@
 // ============================================================================
-// js/details-modal.js - MODAL CHI TIẾT BẢNG KÊ GIẢNG VIÊN (Khớp 100% index.html)
+// js/details-modal.js - MODAL CHI TIẾT BẢNG KÊ GIẢNG VIÊN (Tương thích đa cấu trúc GAS)
 // ============================================================================
 
 window.DetailsModule = {
@@ -7,15 +7,14 @@ window.DetailsModule = {
   currentHoTen: "",
   isLocked: false,
   classes: [],
+  zonesData: { v1: [], v2: [], v3: [], v4: [], v58: [] },
   currentZone: "v1",
   sourceType: "",
   sourceFileName: "",
   fileUrl: "",
   catalogList: [],
 
-  init() {
-    // Khởi tạo trạng thái mặc định nếu cần
-  },
+  init() {},
 
   async openDetailsModal(maGV, hoTen) {
     this.currentMaGV = maGV;
@@ -27,17 +26,12 @@ window.DetailsModule = {
     const subEl = document.getElementById("modalTeacherSub");
     const bodyEl = document.getElementById("modalZonesBody");
 
-    if (!modal) {
-      console.error("❌ Không tìm thấy #detailsModal trong index.html!");
-      return;
-    }
+    if (!modal) return;
 
-    // Đặt lại active tab về Vùng 1
     document.querySelectorAll(".zone-tab").forEach(btn => {
       btn.classList.toggle("active", btn.getAttribute("data-zone") === "v1");
     });
 
-    // Reset nút CẬP NHẬT
     const btnSave = document.getElementById("btnSaveDetails");
     if (btnSave) {
       btnSave.disabled = true;
@@ -51,18 +45,40 @@ window.DetailsModule = {
     if (bodyEl) bodyEl.innerHTML = `<div style="padding:30px; text-align:center; color:#64748b;">⏳ Đang tải dữ liệu bảng kê...</div>`;
 
     try {
-      const res = await window.GasApi.call("getTeacherDetails", { maGV });
-      this.isLocked = Boolean(res.isLocked);
-      this.classes = Array.isArray(res.classes) ? res.classes : [];
-      this.sourceType = res.sourceType || "UNKNOWN";
-      this.sourceFileName = res.sourceFileName || "";
-      this.fileUrl = res.fileUrl || "";
+      const rawRes = await window.GasApi.call("getTeacherDetails", { maGV });
+      const res = (rawRes && rawRes.data && typeof rawRes.data === "object" && !Array.isArray(rawRes.data))
+        ? { ...rawRes, ...rawRes.data }
+        : (rawRes || {});
 
-      // === LOG CHI TIẾT RA CONSOLE (F12) ĐỂ THEO DÕI LUỒNG DỮ LIỆU ===
+      // In nguyên gói JSON thực tế từ GAS để kiểm tra tận gốc
       console.group(`📊 [RENDER BẢNG KÊ] GV: ${maGV} (${this.currentHoTen})`);
-      console.log("Nguồn dữ liệu:", this.sourceType, "| File:", this.sourceFileName, "| Sheet:", res.sheetUsedName || "");
-      console.log("Link File thống kê (Cột T):", this.fileUrl || "(Trống - dùng TKB Master)");
-      console.log("Trạng thái khóa:", this.isLocked ? "ĐANG KHÓA" : "MỞ", "| Tổng lớp:", this.classes.length, "| Tổng quy chuẩn:", res.totalQuyChuan);
+      console.log("Raw JSON từ GAS:", rawRes);
+
+      this.isLocked = Boolean(res.isLocked);
+
+      // Hỗ trợ bóc tách danh sách lớp từ mọi cấu trúc (res.classes hoặc res.zones.v1)
+      const zones = res.zones || {};
+      this.zonesData = {
+        v1: Array.isArray(res.classes) ? res.classes : (Array.isArray(zones.v1) ? zones.v1 : []),
+        v2: Array.isArray(zones.v2) ? zones.v2 : [],
+        v3: Array.isArray(zones.v3) ? zones.v3 : [],
+        v4: Array.isArray(zones.v4) ? zones.v4 : [],
+        v58: Array.isArray(zones.v58) ? zones.v58 : []
+      };
+      this.classes = this.zonesData.v1;
+
+      // Lấy fileUrl từ response hoặc đối chiếu từ TeachersModule.allTeachers (Cột T)
+      const teacherInGrid = (window.TeachersModule && Array.isArray(window.TeachersModule.allTeachers))
+        ? window.TeachersModule.allTeachers.find(t => String(t.maGV).toUpperCase() === String(maGV).toUpperCase())
+        : null;
+
+      this.fileUrl = res.fileUrl || (teacherInGrid && teacherInGrid.fileUrl) || "";
+      this.sourceType = res.sourceType || (this.fileUrl ? "FILE_THONG_KE_COT_T" : "TKB_MASTER");
+      this.sourceFileName = res.sourceFileName || (this.fileUrl ? "File thống kê cá nhân (Cột T)" : "TKB Master");
+
+      console.log("Nguồn dữ liệu:", this.sourceType, "| File:", this.sourceFileName, "| Sheet:", res.sheetUsedName || "(Mặc định)");
+      console.log("Link File thống kê (Cột T):", this.fileUrl || "(Trống)");
+      console.log("Tổng lớp Vùng 1:", this.classes.length, "| Tổng quy chuẩn:", res.totalQuyChuan);
       if (Array.isArray(res.debugLogs)) {
         res.debugLogs.forEach(line => console.log("  →", line));
       }
@@ -104,8 +120,8 @@ window.DetailsModule = {
   },
 
   calcRowQuyChuan(c) {
-    const soGio = parseFloat(c.soGio) || 0;
-    const hsLop = parseFloat(c.heSoLop) || 1;
+    const soGio = parseFloat(c.soGio || c.gioGiang) || 0;
+    const hsLop = parseFloat(c.heSoLop || c.heSo) || 1;
     const hsMon = parseFloat(c.heSoMon) || 1;
     return Number((soGio * hsLop * hsMon).toFixed(2));
   },
@@ -137,10 +153,11 @@ window.DetailsModule = {
         v4: "Vùng 4: Đề thi",
         v58: "Vùng 8: NCKH & Hoạt động khác"
       };
+      const extraItems = this.zonesData[this.currentZone] || [];
       bodyEl.innerHTML = `
-        <div style="padding:32px; text-align:center; color:#64748b; background:#f8fafc; border-radius:10px; border:1px dashed #cbd5e1;">
-          <b>${zoneNames[this.currentZone] || "Vùng dữ liệu mở rộng"}</b><br/>
-          <span style="font-size:13px;">Dữ liệu khối lượng giảng dạy chính (Mẫu KL 01b) đang hiển thị tại <b>Vùng 1: Giảng dạy chính</b>.</span>
+        <div style="padding:24px; text-align:center; color:#64748b; background:#f8fafc; border-radius:10px; border:1px dashed #cbd5e1;">
+          <b>${zoneNames[this.currentZone] || "Vùng dữ liệu"}</b> (${extraItems.length} mục)<br/>
+          <span style="font-size:13px;">Dữ liệu khối lượng giảng dạy chính (Mẫu KL 01b) hiển thị tại <b>Vùng 1: Giảng dạy chính</b>.</span>
         </div>`;
       return;
     }
@@ -176,13 +193,14 @@ window.DetailsModule = {
     const cardsHtml = this.classes.map((c, idx) => {
       const hsLop = c.heSoLop !== undefined ? c.heSoLop : (c.heSo || 1);
       const hsMon = c.heSoMon !== undefined ? c.heSoMon : 1;
-      const quyChuan = this.calcRowQuyChuan({ ...c, heSoLop: hsLop, heSoMon: hsMon });
+      const soGio = c.soGio !== undefined ? c.soGio : (c.gioGiang || 0);
+      const quyChuan = this.calcRowQuyChuan({ ...c, soGio, heSoLop: hsLop, heSoMon: hsMon });
 
       return `
         <div class="class-item-card" data-idx="${idx}" style="border:1px solid #cbd5e1; border-radius:10px; padding:12px 14px; margin-bottom:12px; background:#ffffff; box-shadow:0 1px 2px rgba(0,0,0,0.04);">
           <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; border-bottom:1px dashed #e2e8f0; padding-bottom:6px;">
             <span style="font-weight:700; color:#1a73e8; font-size:13.5px;">
-              #${idx + 1} • ${this.escapeHtml(c.maChu || "")}${this.escapeHtml(c.maSo || "")} — ${this.escapeHtml(c.tenMon || "(Chưa có tên môn)")}
+              #${idx + 1} • ${this.escapeHtml(c.maChu || "")}${this.escapeHtml(c.maSo || "")} — ${this.escapeHtml(c.tenMon || c.tenHocPhan || "(Chưa có tên môn)")}
             </span>
             <span style="font-weight:700; color:#0f766e; background:#f0fdfa; border:1px solid #99f6e4; padding:3px 10px; border-radius:6px; font-size:12.5px;">
               Quy chuẩn: <span class="row-qc-val">${quyChuan.toFixed(2)}</span> giờ
@@ -200,7 +218,7 @@ window.DetailsModule = {
             </div>
             <div style="grid-column: span 2;">
               <label style="font-size:11px; color:#64748b; display:block; margin-bottom:2px;">Tên học phần</label>
-              <input type="text" class="cls-field" data-field="tenMon" value="${this.escapeHtml(c.tenMon || "")}" ${disabledAttr} style="width:100%; padding:6px 8px; border:1px solid #cbd5e1; border-radius:6px;" />
+              <input type="text" class="cls-field" data-field="tenMon" value="${this.escapeHtml(c.tenMon || c.tenHocPhan || "")}" ${disabledAttr} style="width:100%; padding:6px 8px; border:1px solid #cbd5e1; border-radius:6px;" />
             </div>
             <div>
               <label style="font-size:11px; color:#64748b; display:block; margin-bottom:2px;">Khối lớp</label>
@@ -228,7 +246,7 @@ window.DetailsModule = {
             </div>
             <div>
               <label style="font-size:11px; color:#64748b; display:block; margin-bottom:2px;">Giờ giảng</label>
-              <input type="number" step="0.5" class="cls-field" data-field="soGio" value="${Number(c.soGio || 0)}" ${disabledAttr} style="width:100%; padding:6px 8px; border:1px solid #cbd5e1; border-radius:6px;" />
+              <input type="number" step="0.5" class="cls-field" data-field="soGio" value="${Number(soGio)}" ${disabledAttr} style="width:100%; padding:6px 8px; border:1px solid #cbd5e1; border-radius:6px;" />
             </div>
             <div>
               ${this.isLocked ? "" : `
@@ -271,7 +289,6 @@ window.DetailsModule = {
     this.enableSaveBtn();
   },
 
-  // === POPUP THÊM LỚP TỪ TKB (#addCoursePopup) ===
   async openAddPopup() {
     if (this.isLocked) return;
     const popup = document.getElementById("addCoursePopup");
@@ -285,7 +302,6 @@ window.DetailsModule = {
         const res = await window.GasApi.call("getAllTkbClasses", {});
         this.catalogList = (res && (res.classes || res.data)) ? (res.classes || res.data) : [];
       } catch (e) {
-        console.warn("Không tải được danh mục TKB:", e);
         this.catalogList = [];
       }
     }
@@ -307,7 +323,7 @@ window.DetailsModule = {
       return !q || code.includes(q);
     }).slice(0, 100);
 
-    sel.innerHTML = matched.map((item, idx) => {
+    sel.innerHTML = matched.map(item => {
       const realIdx = this.catalogList.indexOf(item);
       return `<option value="${realIdx}">[${item.hocKy || ""}] ${item.maChu || ""}${item.maSo || ""} - ${item.tenMon || ""} (Lớp: ${item.khoiLop || ""} | ${item.loaiLop || ""} | ${item.soGio || 0}h)</option>`;
     }).join("");
@@ -343,17 +359,10 @@ window.DetailsModule = {
     const heSo = parseFloat(document.getElementById("addHeSo")?.value || 1);
 
     this.classes.push({
-      maChu,
-      maSo,
+      maChu, maSo,
       tenMon: picked ? (picked.tenMon || `${maChu}${maSo}`) : `${maChu}${maSo}`,
-      khoiLop,
-      loaiLop,
-      hocKy,
-      soSV,
-      heSoLop: heSo,
-      heSoMon: 1,
-      heSo,
-      soGio,
+      khoiLop, loaiLop, hocKy, soSV,
+      heSoLop: heSo, heSoMon: 1, heSo, soGio,
       quyChuan: Number((soGio * heSo).toFixed(2))
     });
 
@@ -378,7 +387,7 @@ window.DetailsModule = {
       const payloadClasses = this.classes.map(c => {
         const hsLop = parseFloat(c.heSoLop) || 1;
         const hsMon = parseFloat(c.heSoMon) || 1;
-        const soGio = parseFloat(c.soGio) || 0;
+        const soGio = parseFloat(c.soGio || c.gioGiang) || 0;
         return {
           ...c,
           heSoLop: hsLop,
@@ -391,11 +400,12 @@ window.DetailsModule = {
 
       const res = await window.GasApi.call("saveTeacherDetails", {
         maGV: this.currentMaGV,
-        classes: payloadClasses
+        classes: payloadClasses,
+        zones: { ...this.zonesData, v1: payloadClasses }
       });
 
       console.group(`💾 [LƯU BẢNG KÊ] GV: ${this.currentMaGV}`);
-      console.log("Kết quả:", res.message, "| Tổng quy chuẩn mới:", res.totalQuyChuan);
+      console.log("Raw JSON lưu:", res);
       if (Array.isArray(res.debugLogs)) {
         res.debugLogs.forEach(line => console.log("  →", line));
       }
