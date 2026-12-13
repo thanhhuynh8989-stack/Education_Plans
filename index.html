@@ -4,8 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Hệ Thống Quản Lý Khối Lượng Giảng Dạy - DTU</title>
-  <link rel="stylesheet" href="css/style.css?v=5">
-  <!-- Thư viện SheetJS hỗ trợ đọc file Excel TKB trực tiếp trên trình duyệt -->
+  <link rel="stylesheet" href="css/style.css?v=6">
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 </head>
 <body>
@@ -23,7 +22,7 @@
 
       <form id="loginForm">
         <div class="form-group">
-          <label for="loginMaGV">Mã Giảng Viên</label>
+          <label for="loginMaGV">Mã Giảng Viên / Tài khoản</label>
           <input type="text" id="loginMaGV" placeholder="Nhập mã giảng viên..." required autocomplete="username">
         </div>
         <div class="form-group">
@@ -38,7 +37,6 @@
 
   <!-- GIAO DIỆN CHÍNH (SPA) -->
   <div id="mainContainer" class="main-container" style="display:none;">
-    <!-- THANH ĐIỀU HƯỚNG TRÊN CÙNG -->
     <header class="top-navbar">
       <div class="brand-area">
         <span class="brand-icon">📊</span>
@@ -61,7 +59,6 @@
       </div>
     </header>
 
-    <!-- THANH CHUYỂN TAB CHỨC NĂNG -->
     <nav class="tab-bar">
       <button type="button" class="tab-btn active" data-tab="tab-teachers" onclick="window.AppMain.switchTab('tab-teachers')">
         👨‍🏫 Bảng kê Giảng viên
@@ -107,7 +104,6 @@
           </div>
         </div>
 
-        <!-- THANH TIẾN TRÌNH ĐỒNG BỘ NỀN -->
         <div id="syncProgressContainer" class="progress-card" style="display:none;">
           <div class="progress-header">
             <span id="syncProgressLabel">⏳ Đang đồng bộ dữ liệu...</span>
@@ -118,7 +114,6 @@
           </div>
         </div>
 
-        <!-- DANH SÁCH THẺ GIẢNG VIÊN -->
         <div id="teachersListContainer" class="teachers-grid">
           <div class="loading-placeholder">⏳ Đang nạp danh sách giảng viên...</div>
         </div>
@@ -166,7 +161,7 @@
         <div id="dmhpContainer" class="dmhp-list"></div>
       </section>
 
-      <!-- TAB 4: UPLOAD TKB TỔNG (CHỈ ADMIN) -->
+      <!-- TAB 4: UPLOAD TKB TỔNG -->
       <section id="tab-upload" class="tab-panel" style="display:none;">
         <div class="upload-card">
           <h3>📤 Tải lên File Excel Thời Khóa Biểu Tổng</h3>
@@ -181,7 +176,7 @@
     </main>
   </div>
 
-  <!-- MODAL CHI TIẾT BẢNG KÊ GIẢNG VIÊN (8 VÙNG) -->
+  <!-- MODAL CHI TIẾT BẢNG KÊ GIẢNG VIÊN -->
   <div id="detailsModal" class="modal-backdrop" style="display:none;" oninput="window.DetailsModule.enableSaveBtn()" onchange="window.DetailsModule.enableSaveBtn()">
     <div class="modal-dialog modal-xl">
       <div class="modal-header">
@@ -200,7 +195,6 @@
         </div>
       </div>
 
-      <!-- TAB CÁC VÙNG KÊ KHAI -->
       <div class="modal-zone-tabs">
         <button type="button" class="zone-tab active" data-zone="v1" onclick="window.DetailsModule.switchZone('v1')">Vùng 1: Giảng dạy chính</button>
         <button type="button" class="zone-tab" data-zone="v2" onclick="window.DetailsModule.switchZone('v2')">Vùng 2: Hướng dẫn / Đồ án</button>
@@ -259,14 +253,13 @@
     </div>
   </div>
 
-  <!-- NẠP CÁC MODULE JAVASCRIPT THEO THỨ TỰ PHỤ THUỘC -->
-  <script src="js/config.js?v=5"></script>
-  <script src="js/api.js?v=5"></script>
-  <script src="js/auth-sso.js?v=5"></script>
-  <script src="js/teachers-ui.js?v=5"></script>
-  <script src="js/details-modal.js?v=5"></script>
-  <script src="js/courses-dmhp.js?v=5"></script>
-  <script src="js/reports-upload.js?v=5"></script>
-  <script src="js/main.js?v=5"></script>
+  <script src="js/config.js?v=6"></script>
+  <script src="js/api.js?v=6"></script>
+  <script src="js/auth-sso.js?v=6"></script>
+  <script src="js/teachers-ui.js?v=6"></script>
+  <script src="js/details-modal.js?v=6"></script>
+  <script src="js/courses-dmhp.js?v=6"></script>
+  <script src="js/reports-upload.js?v=6"></script>
+  <script src="js/main.js?v=6"></script>
 </body>
 </html>
