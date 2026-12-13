@@ -354,7 +354,8 @@ window.DetailsModule = {
       this.sourceFileName = res.sourceFileName || (this.fileUrl ? "File thống kê cá nhân (Cột T)" : "TKB Master");
 
       console.group(`📊 [DEBUG BẢNG KÊ] GV: ${maGV} (${this.currentHoTen})`);
-      console.log("File URL:", this.fileUrl, "| Sheet:", res.sheetUsedName);
+      const sheetNameUsed = res.sheetUsedName || res.sheetName || res.activeSheet || "(Tự động nhận diện)";
+      console.log("File URL:", this.fileUrl, "| Sheet:", sheetNameUsed);
       if (Array.isArray(res.debugLogs)) res.debugLogs.forEach(l => console.log("  →", l));
       console.groupEnd();
 
