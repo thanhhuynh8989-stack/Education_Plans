@@ -1,353 +1,358 @@
 // ============================================================================
-// MODULE MODAL CHI TIẾT BẢNG KÊ GIẢNG VIÊN
+// js/details-modal.js - MODAL CHI TIẾT BẢNG KÊ GIẢNG VIÊN & ĐỒNG BỘ
 // ============================================================================
-window.DetailsModule = {
-  currentMaGV: "",
+
+const DetailsModal = {
+  currentMaGV: null,
   currentHoTen: "",
-  isCurrentLocked: false,
-  activeZone: "v1",
-  zoneData: { v1: [], v2: [], v3: [], v4: [], v8: [0, 0, 0] },
-  zone8Labels: ["Đề tài NCKH", "Hướng dẫn sinh viên NCKH", "Hoạt động khác"],
-  tkbCatalogCache: null,
+  isLocked: false,
+  classes: [],
+  sourceType: "",
+  sourceFileName: "",
+  fileUrl: "",
 
-  async openDetailsModal(maGV, hoTen) {
+  init() {
+    const btnClose = document.getElementById("btnCloseTeacherModal");
+    if (btnClose) {
+      btnClose.addEventListener("click", () => this.close());
+    }
+
+    const btnSave = document.getElementById("btnSaveTeacherDetails");
+    if (btnSave) {
+      btnSave.addEventListener("click", () => this.save());
+    }
+
+    const btnAddTkb = document.getElementById("btnAddFromTkb");
+    if (btnAddTkb) {
+      btnAddTkb.addEventListener("click", () => this.openTkbPicker());
+    }
+
+    const btnExport = document.getElementById("btnExportTeacherExcel");
+    if (btnExport) {
+      btnExport.addEventListener("click", () => {
+        if (typeof ExportExcel !== "undefined") {
+          ExportExcel.openPreview(this.currentMaGV, this.currentHoTen, this.classes);
+        } else {
+          alert("Chưa nạp module ExportExcel!");
+        }
+      });
+    }
+
+    // Đóng modal khi bấm ra ngoài vùng nội dung
+    const modal = document.getElementById("teacherModal");
+    if (modal) {
+      modal.addEventListener("click", (e) => {
+        if (e.target === modal) this.close();
+      });
+    }
+  },
+
+  async open(maGV, hoTen) {
     this.currentMaGV = maGV;
-    this.currentHoTen = hoTen;
-    this.activeZone = "v1";
+    this.currentHoTen = hoTen || maGV;
 
-    document.getElementById("modalTeacherTitle").innerText = `Bảng kê: [${maGV}] ${hoTen}`;
-    document.getElementById("modalTeacherSub").innerText = "⏳ Đang nạp dữ liệu chi tiết từ Google Sheets...";
-    document.getElementById("modalZonesBody").innerHTML = '<div style="text-align:center; padding:40px;">⏳ Đang tải bảng kê...</div>';
-    document.getElementById("detailsModal").style.display = "flex";
-    this.disableSaveBtn();
+    const modal = document.getElementById("teacherModal");
+    const titleEl = document.getElementById("modalTeacherTitle");
+    const subEl = document.getElementById("modalTeacherSub");
+    const bodyEl = document.getElementById("modalClassesBody");
 
-    const res = await window.GasApi.call("getTeacherDetails", { maGV });
+    modal.classList.remove("hidden");
+    titleEl.textContent = `Bảng kê: [${maGV}] ${this.currentHoTen}`;
+    subEl.textContent = "Đang tải dữ liệu từ File thống kê (Cột T) / TKB Master...";
+    bodyEl.innerHTML = `<div class="empty-state">⏳ Đang tải dữ liệu bảng kê...</div>`;
 
-    if (!res || !res.success) {
-      document.getElementById("detailsModal").style.display = "none";
-      alert("❌ " + (res ? res.message : "Không thể tải bảng kê chi tiết!"));
+    try {
+      const res = await GasApi.call("getTeacherDetails", { maGV });
+      this.isLocked = Boolean(res.isLocked);
+      this.classes = Array.isArray(res.classes) ? res.classes : [];
+      this.sourceType = res.sourceType || "UNKNOWN";
+      this.sourceFileName = res.sourceFileName || "";
+      this.fileUrl = res.fileUrl || "";
+
+      // === LOG CHI TIẾT RA CONSOLE (F12) ĐỂ THEO DÕI LUỒNG DỮ LIỆU ===
+      console.group(`📊 [RENDER BẢNG KÊ] GV: ${maGV} (${this.currentHoTen})`);
+      console.log("Nguồn dữ liệu:", this.sourceType, "| File:", this.sourceFileName, "| Sheet:", res.sheetUsedName || "");
+      console.log("Link File thống kê (Cột T):", this.fileUrl || "(Trống - dùng TKB Master)");
+      console.log("Trạng thái khóa:", this.isLocked ? "ĐANG KHÓA" : "MỞ", "| Tổng lớp:", this.classes.length, "| Tổng quy chuẩn:", res.totalQuyChuan);
+      if (Array.isArray(res.debugLogs)) {
+        res.debugLogs.forEach(line => console.log("  →", line));
+      }
+      if (this.classes.length > 0) {
+        console.table(this.classes.slice(0, 20));
+      }
+      console.groupEnd();
+
+      const sourceBadge = this.sourceType === "FILE_THONG_KE_COT_T"
+        ? `Nguồn: File thống kê (${this.sourceFileName})`
+        : `Nguồn: TKB Master (Chưa có file ở Cột T)`;
+
+      const lockNotice = this.isLocked
+        ? "🔒 BẢNG KÊ ĐANG KHÓA (Chỉ xem)"
+        : "Chỉnh sửa trực tiếp và bấm CẬP NHẬT để lưu.";
+
+      subEl.textContent = `${lockNotice} • ${sourceBadge} • Tổng quy chuẩn: ${Number(res.totalQuyChuan || 0).toFixed(2)}`;
+
+      const btnSave = document.getElementById("btnSaveTeacherDetails");
+      const btnAdd  = document.getElementById("btnAddFromTkb");
+      if (btnSave) {
+        btnSave.disabled = this.isLocked;
+        btnSave.style.opacity = this.isLocked ? "0.5" : "1";
+      }
+      if (btnAdd) {
+        btnAdd.disabled = this.isLocked;
+        btnAdd.style.opacity = this.isLocked ? "0.5" : "1";
+      }
+
+      this.renderClasses();
+    } catch (err) {
+      console.error("❌ [LỖI RENDER BẢNG KÊ]:", err);
+      bodyEl.innerHTML = `<div class="empty-state" style="color:var(--danger)">❌ Lỗi tải bảng kê: ${this.escapeHtml(err.message)}</div>`;
+    }
+  },
+
+  close() {
+    const modal = document.getElementById("teacherModal");
+    if (modal) modal.classList.add("hidden");
+  },
+
+  calcRowQuyChuan(c) {
+    const soGio = parseFloat(c.soGio) || 0;
+    const hsLop = parseFloat(c.heSoLop) || 1;
+    const hsMon = parseFloat(c.heSoMon) || 1;
+    return Number((soGio * hsLop * hsMon).toFixed(2));
+  },
+
+  updateHeaderSummary() {
+    const total = this.classes.reduce((sum, c) => sum + this.calcRowQuyChuan(c), 0);
+    const countLabel = document.getElementById("modalClassCountLabel");
+    if (countLabel) {
+      countLabel.textContent = `Danh sách lớp (${this.classes.length} dòng) — Tổng quy chuẩn: ${total.toFixed(2)} giờ`;
+    }
+
+    const subEl = document.getElementById("modalTeacherSub");
+    if (subEl) {
+      const sourceBadge = this.sourceType === "FILE_THONG_KE_COT_T"
+        ? `Nguồn: File thống kê (${this.sourceFileName})`
+        : `Nguồn: TKB Master`;
+      const lockNotice = this.isLocked
+        ? "🔒 BẢNG KÊ ĐANG KHÓA (Chỉ xem)"
+        : "Chỉnh sửa trực tiếp và bấm CẬP NHẬT để lưu.";
+      subEl.textContent = `${lockNotice} • ${sourceBadge} • Tổng quy chuẩn: ${total.toFixed(2)}`;
+    }
+  },
+
+  renderClasses() {
+    const bodyEl = document.getElementById("modalClassesBody");
+    this.updateHeaderSummary();
+
+    if (!this.classes || this.classes.length === 0) {
+      bodyEl.innerHTML = `
+        <div class="empty-state">
+          Chưa có lớp học phần nào trong bảng kê của giảng viên này.
+          ${this.isLocked ? "" : "<br/>Bấm <b>+ Thêm lớp từ TKB</b> để nạp lớp giảng dạy."}
+        </div>`;
       return;
     }
 
-    this.isCurrentLocked = Boolean(res.isLocked);
-    if (this.isCurrentLocked) {
-      document.getElementById("modalTeacherSub").innerHTML =
-        `<span style="color:#d93025; font-weight:700;">🔒 Bảng kê đang ở chế độ CHỈ XEM (Đã khóa). Tổng quy chuẩn: ${Number(res.totalQuyChuan || 0).toFixed(2)}</span>`;
-    } else {
-      document.getElementById("modalTeacherSub").innerText =
-        `Chỉnh sửa trực tiếp và bấm CẬP NHẬT để lưu. Tổng quy chuẩn hiện tại: ${Number(res.totalQuyChuan || 0).toFixed(2)}`;
-    }
+    const disabledAttr = this.isLocked ? "disabled" : "";
 
-    const z1Raw = (res.zones && res.zones.zone_1 && res.zones.zone_1.rows) || [];
-    const z2Raw = (res.zones && res.zones.zone_2 && res.zones.zone_2.rows) || [];
-    const z3Raw = (res.zones && res.zones.zone_3 && res.zones.zone_3.rows) || [];
-    const z4Raw = (res.zones && res.zones.zone_4 && res.zones.zone_4.rows) || [];
+    bodyEl.innerHTML = this.classes.map((c, idx) => {
+      const hsLop = c.heSoLop !== undefined ? c.heSoLop : (c.heSo || 1);
+      const hsMon = c.heSoMon !== undefined ? c.heSoMon : 1;
+      const quyChuan = this.calcRowQuyChuan({ ...c, heSoLop: hsLop, heSoMon: hsMon });
 
-    this.zoneData.v1 = z1Raw
-      .filter(r => r.cells && (r.cells[1] || r.cells[2]))
-      .map(r => [r.cells[1], r.cells[2], r.cells[5], r.cells[6], r.cells[7], r.cells[8], r.cells[11], r.cells[10]]);
+      return `
+        <div class="class-item-card" data-idx="${idx}" style="border:1px solid var(--border); border-radius:10px; padding:12px; margin-bottom:10px; background:#fff;">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; border-bottom:1px dashed #e2e8f0; padding-bottom:6px;">
+            <span style="font-weight:700; color:var(--primary); font-size:13px;">
+              #${idx + 1} • ${this.escapeHtml(c.maChu || "")}${this.escapeHtml(c.maSo || "")} — ${this.escapeHtml(c.tenMon || "(Chưa có tên môn)")}
+            </span>
+            <span style="font-weight:700; color:#0f766e; background:#f0fdfa; padding:2px 8px; border-radius:6px; font-size:12px;">
+              Quy chuẩn: <span class="row-qc-val">${quyChuan.toFixed(2)}</span> giờ
+            </span>
+          </div>
 
-    this.zoneData.v2 = z2Raw
-      .filter(r => r.cells && (r.cells[1] || r.cells[2]))
-      .map(r => [r.cells[1], r.cells[2], r.cells[5], r.cells[6], r.cells[7], r.cells[9], r.cells[10], r.cells[11]]);
+          <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(115px, 1fr)); gap:8px; align-items:end;">
+            <div>
+              <label style="font-size:11px; color:#64748b; display:block;">Mã chữ</label>
+              <input type="text" class="form-input cls-field" data-field="maChu" value="${this.escapeHtml(c.maChu || "")}" ${disabledAttr} />
+            </div>
+            <div>
+              <label style="font-size:11px; color:#64748b; display:block;">Mã số</label>
+              <input type="text" class="form-input cls-field" data-field="maSo" value="${this.escapeHtml(c.maSo || "")}" ${disabledAttr} />
+            </div>
+            <div style="grid-column: span 2;">
+              <label style="font-size:11px; color:#64748b; display:block;">Tên học phần</label>
+              <input type="text" class="form-input cls-field" data-field="tenMon" value="${this.escapeHtml(c.tenMon || "")}" ${disabledAttr} />
+            </div>
+            <div>
+              <label style="font-size:11px; color:#64748b; display:block;">Khối lớp</label>
+              <input type="text" class="form-input cls-field" data-field="khoiLop" value="${this.escapeHtml(c.khoiLop || "")}" ${disabledAttr} />
+            </div>
+            <div>
+              <label style="font-size:11px; color:#64748b; display:block;">Loại hình</label>
+              <input type="text" class="form-input cls-field" data-field="loaiLop" value="${this.escapeHtml(c.loaiLop || "")}" ${disabledAttr} />
+            </div>
+            <div>
+              <label style="font-size:11px; color:#64748b; display:block;">Học kỳ</label>
+              <input type="text" class="form-input cls-field" data-field="hocKy" value="${this.escapeHtml(c.hocKy || "")}" ${disabledAttr} />
+            </div>
+            <div>
+              <label style="font-size:11px; color:#64748b; display:block;">Số SV</label>
+              <input type="number" class="form-input cls-field" data-field="soSV" value="${Number(c.soSV || 0)}" ${disabledAttr} />
+            </div>
+            <div>
+              <label style="font-size:11px; color:#64748b; display:block;">HS Lớp</label>
+              <input type="number" step="0.05" class="form-input cls-field" data-field="heSoLop" value="${Number(hsLop)}" ${disabledAttr} />
+            </div>
+            <div>
+              <label style="font-size:11px; color:#64748b; display:block;">HS Môn</label>
+              <input type="number" step="0.05" class="form-input cls-field" data-field="heSoMon" value="${Number(hsMon)}" ${disabledAttr} />
+            </div>
+            <div>
+              <label style="font-size:11px; color:#64748b; display:block;">Giờ giảng</label>
+              <input type="number" step="0.5" class="form-input cls-field" data-field="soGio" value="${Number(c.soGio || 0)}" ${disabledAttr} />
+            </div>
+            <div>
+              ${this.isLocked ? "" : `
+                <button type="button" class="btn btn-danger btn-remove-cls" data-idx="${idx}" style="width:100%; padding:7px 10px;">
+                  🗑️ Xóa
+                </button>
+              `}
+            </div>
+          </div>
+        </div>
+      `;
+    }).join("");
 
-    this.zoneData.v3 = z3Raw
-      .filter(r => r.cells && (r.cells[1] || r.cells[2]))
-      .map(r => [r.cells[1], r.cells[2], r.cells[5], r.cells[6], r.cells[7], r.cells[10]]);
+    // Gắn sự kiện cập nhật dữ liệu khi chỉnh sửa ô input
+    bodyEl.querySelectorAll(".cls-field").forEach(input => {
+      input.addEventListener("input", (e) => {
+        const card = e.target.closest(".class-item-card");
+        const idx = Number(card.dataset.idx);
+        const field = e.target.dataset.field;
+        const val = e.target.type === "number" ? (parseFloat(e.target.value) || 0) : e.target.value;
 
-    this.zoneData.v4 = z4Raw
-      .filter(r => r.cells && (r.cells[1] || r.cells[2]))
-      .map(r => [r.cells[1], r.cells[2], r.cells[5], r.cells[6], r.cells[7], r.cells[10]]);
+        this.classes[idx][field] = val;
+        const qc = this.calcRowQuyChuan(this.classes[idx]);
+        this.classes[idx].quyChuan = qc;
+        this.classes[idx].heSo = Number(((parseFloat(this.classes[idx].heSoLop) || 1) * (parseFloat(this.classes[idx].heSoMon) || 1)).toFixed(4));
 
-    const z8Arr = res.zone8 || [];
-    this.zone8Labels = [
-      (z8Arr[0] && z8Arr[0].label) || "Đề tài NCKH",
-      (z8Arr[1] && z8Arr[1].label) || "Hướng dẫn sinh viên NCKH",
-      (z8Arr[2] && z8Arr[2].label) || "Hoạt động khác"
-    ];
-    this.zoneData.v8 = [
-      (z8Arr[0] && z8Arr[0].value) || 0,
-      (z8Arr[1] && z8Arr[1].value) || 0,
-      (z8Arr[2] && z8Arr[2].value) || 0
-    ];
-
-    this.switchZone("v1");
-  },
-
-  closeModal() {
-    document.getElementById("detailsModal").style.display = "none";
-  },
-
-  enableSaveBtn() {
-    if (this.isCurrentLocked) return;
-    const btn = document.getElementById("btnSaveDetails");
-    if (btn) {
-      btn.disabled = false;
-      btn.className = "btn-save-active";
-    }
-  },
-
-  disableSaveBtn() {
-    const btn = document.getElementById("btnSaveDetails");
-    if (btn) {
-      btn.disabled = true;
-      btn.className = "btn-save-disabled";
-    }
-  },
-
-  switchZone(zoneKey) {
-    this.captureCurrentZoneInputs();
-    this.activeZone = zoneKey;
-
-    document.querySelectorAll(".zone-tab").forEach(btn => {
-      btn.classList.toggle("active", btn.getAttribute("data-zone") === zoneKey);
+        const qcSpan = card.querySelector(".row-qc-val");
+        if (qcSpan) qcSpan.textContent = qc.toFixed(2);
+        this.updateHeaderSummary();
+      });
     });
 
-    this.renderActiveZone();
+    // Gắn sự kiện xóa dòng
+    bodyEl.querySelectorAll(".btn-remove-cls").forEach(btn => {
+      btn.addEventListener("click", (e) => {
+        const idx = Number(e.currentTarget.dataset.idx);
+        this.classes.splice(idx, 1);
+        this.renderClasses();
+      });
+    });
   },
 
-  renderActiveZone() {
-    const body = document.getElementById("modalZonesBody");
-    const z = this.activeZone;
-    const ro = this.isCurrentLocked ? "disabled" : "";
-
-    if (z === "v1" || z === "v2") {
-      const rows = this.zoneData[z] || [];
-      const addBtnHtml = this.isCurrentLocked ? "" : `
-        <div style="margin-bottom:12px; display:flex; justify-content:space-between; align-items:center;">
-          <strong>Danh sách lớp (${rows.length} dòng)</strong>
-          <button type="button" class="btn-info" onclick="window.DetailsModule.openAddPopup()">➕ Thêm lớp từ TKB</button>
-        </div>
-      `;
-
-      const cardsHtml = rows.map((r, idx) => `
-        <div class="zone-card" data-row-idx="${idx}">
-          <div class="zone-card-grid">
-            <div><label>Mã chữ</label><input ${ro} type="text" data-field="0" value="${r[0] || ''}"></div>
-            <div><label>Mã số</label><input ${ro} type="text" data-field="1" value="${r[1] || ''}"></div>
-            <div><label>Khối lớp</label><input ${ro} type="text" data-field="2" value="${r[2] || ''}"></div>
-            <div><label>Loại lớp</label><input ${ro} type="text" data-field="3" value="${r[3] || ''}"></div>
-            <div><label>Học kỳ</label><input ${ro} type="text" data-field="4" value="${r[4] || ''}"></div>
-            <div><label>${z === 'v1' ? 'Số SV' : 'Số SV / ĐA'}</label><input ${ro} type="number" data-field="5" value="${r[5] || ''}"></div>
-            <div><label>${z === 'v1' ? 'Hệ số' : 'Số giờ'}</label><input ${ro} type="number" step="0.1" data-field="6" value="${r[6] || ''}"></div>
-            <div><label>${z === 'v1' ? 'Số giờ' : 'Hệ số'}</label><input ${ro} type="number" step="0.1" data-field="7" value="${r[7] || ''}"></div>
-            ${this.isCurrentLocked ? "" : `
-              <div>
-                <button type="button" class="btn-logout" style="width:100%;" onclick="window.DetailsModule.removeZoneCard('${z}', ${idx})">🗑️ Xóa</button>
-              </div>
-            `}
-          </div>
-        </div>
-      `).join("");
-
-      body.innerHTML = addBtnHtml + (cardsHtml || '<div style="color:#888; padding:20px; text-align:center;">Chưa có lớp nào trong vùng này.</div>');
-    } else if (z === "v3" || z === "v4") {
-      const rows = this.zoneData[z] || [];
-      body.innerHTML = rows.map((r, idx) => `
-        <div class="zone-card" data-row-idx="${idx}">
-          <div class="zone-card-grid">
-            <div><label>Mã chữ</label><input ${ro} type="text" data-field="0" value="${r[0] || ''}"></div>
-            <div><label>Mã số</label><input ${ro} type="text" data-field="1" value="${r[1] || ''}"></div>
-            <div><label>Khối lớp</label><input ${ro} type="text" data-field="2" value="${r[2] || ''}"></div>
-            <div><label>Loại lớp</label><input ${ro} type="text" data-field="3" value="${r[3] || ''}"></div>
-            <div><label>Học kỳ</label><input ${ro} type="text" data-field="4" value="${r[4] || ''}"></div>
-            <div><label>Số bài / Số đề</label><input ${ro} type="number" step="0.5" data-field="5" value="${r[5] || ''}"></div>
-            ${this.isCurrentLocked ? "" : `
-              <div>
-                <button type="button" class="btn-logout" style="width:100%;" onclick="window.DetailsModule.removeZoneCard('${z}', ${idx})">🗑️ Xóa</button>
-              </div>
-            `}
-          </div>
-        </div>
-      `).join("") || '<div style="color:#888; padding:20px; text-align:center;">Không có dữ liệu trong vùng này.</div>';
-    } else if (z === "v58") {
-      const v8 = this.zoneData.v8 || [0, 0, 0];
-      body.innerHTML = `
-        <div class="zone-card">
-          <h4>Vùng 8: Nghiên cứu khoa học & Hoạt động khác (Ô cố định N262:N264)</h4>
-          <div class="zone-card-grid" style="margin-top:12px;">
-            <div><label>${this.zone8Labels[0]}</label><input ${ro} type="number" step="0.5" id="inp_v8_0" value="${v8[0] ?? 0}"></div>
-            <div><label>${this.zone8Labels[1]}</label><input ${ro} type="number" step="0.5" id="inp_v8_1" value="${v8[1] ?? 0}"></div>
-            <div><label>${this.zone8Labels[2]}</label><input ${ro} type="number" step="0.5" id="inp_v8_2" value="${v8[2] ?? 0}"></div>
-          </div>
-        </div>
-      `;
-    }
-  },
-
-  captureCurrentZoneInputs() {
-    const z = this.activeZone;
-    const body = document.getElementById("modalZonesBody");
-    if (!body) return;
-
-    if (["v1", "v2", "v3", "v4"].includes(z)) {
-      const cards = body.querySelectorAll(".zone-card");
-      if (cards.length > 0 || (this.zoneData[z] && this.zoneData[z].length === 0)) {
-        const updated = [];
-        cards.forEach(card => {
-          const rowArr = [];
-          card.querySelectorAll("input[data-field]").forEach(inp => {
-            rowArr[parseInt(inp.getAttribute("data-field"), 10)] = inp.value;
+  async openTkbPicker() {
+    if (this.isLocked) return;
+    if (typeof TkbPicker !== "undefined") {
+      TkbPicker.open((selectedClasses) => {
+        if (Array.isArray(selectedClasses) && selectedClasses.length > 0) {
+          selectedClasses.forEach(item => {
+            const hs = parseFloat(item.heSo) || 1;
+            this.classes.push({
+              maChu: item.maChu || "",
+              maSo: item.maSo || "",
+              tenMon: item.tenMon || "",
+              khoiLop: item.khoiLop || "",
+              loaiLop: item.loaiLop || "",
+              hocKy: item.hocKy || "",
+              soSV: Number(item.soSV || 0),
+              heSoLop: hs,
+              heSoMon: 1,
+              heSo: hs,
+              soGio: Number(item.soGio || 0),
+              quyChuan: Number(((Number(item.soGio || 0)) * hs).toFixed(2))
+            });
           });
-          updated.push(rowArr);
-        });
-        this.zoneData[z] = updated;
-      }
-    } else if (z === "v58") {
-      const el0 = document.getElementById("inp_v8_0");
-      if (el0) {
-        this.zoneData.v8 = [
-          el0.value,
-          document.getElementById("inp_v8_1").value,
-          document.getElementById("inp_v8_2").value
-        ];
-      }
-    }
-  },
-
-  removeZoneCard(zoneKey, idx) {
-    this.captureCurrentZoneInputs();
-    this.zoneData[zoneKey].splice(idx, 1);
-    this.renderActiveZone();
-    this.enableSaveBtn();
-  },
-
-  async openAddPopup() {
-    document.getElementById("addCoursePopup").style.display = "flex";
-    if (!this.tkbCatalogCache) {
-      const sel = document.getElementById("catalogSelect");
-      sel.innerHTML = "<option>⏳ Đang tải danh mục lớp từ TKB...</option>";
-      const res = await window.GasApi.call("getCompressedTkbCatalog", {});
-      const rawItems = (res && res.success) ? (res.items || []) : [];
-      this.tkbCatalogCache = rawItems.map(arr => ({
-        hocky: arr[0] || "",
-        maChu: arr[1] || "",
-        maSo: arr[2] || "",
-        tenMon: arr[3] || "",
-        soTC: arr[4] || 0,
-        khoi: arr[5] || "",
-        loai: arr[6] || "LEC",
-        gio: arr[9] || 0,
-        sv: arr[10] || 0,
-        heSo: arr[11] || 1.0
-      }));
-    }
-    this.filterCatalog();
-  },
-
-  closeAddPopup() {
-    document.getElementById("addCoursePopup").style.display = "none";
-  },
-
-  filterCatalog() {
-    const q = (document.getElementById("catalogSearchInput").value || "").toLowerCase().trim();
-    const list = (this.tkbCatalogCache || []).filter(item =>
-      `${item.maChu} ${item.maSo} ${item.khoi} ${item.tenMon}`.toLowerCase().includes(q)
-    ).slice(0, 100);
-
-    const sel = document.getElementById("catalogSelect");
-    sel.innerHTML = list.map((item, i) =>
-      `<option value="${i}" data-json='${JSON.stringify(item).replace(/'/g, "&#39;")}'>[${item.hocky}] ${item.maChu} ${item.maSo} - Khối: ${item.khoi} (${item.loai})</option>`
-    ).join("");
-  },
-
-  onSelectCatalogItem() {
-    const sel = document.getElementById("catalogSelect");
-    const opt = sel.options[sel.selectedIndex];
-    if (!opt || !opt.getAttribute("data-json")) return;
-    const item = JSON.parse(opt.getAttribute("data-json"));
-
-    document.getElementById("addHocKy").value = item.hocky || "";
-    document.getElementById("addLoaiLop").value = item.loai || "LEC";
-    document.getElementById("addMaChu").value = item.maChu || "";
-    document.getElementById("addMaSo").value = item.maSo || "";
-    document.getElementById("addKhoiLop").value = item.khoi || "";
-    document.getElementById("addSoSv").value = item.sv || 60;
-    document.getElementById("addSoGio").value = item.gio || 3;
-    document.getElementById("addHeSo").value = item.heSo || 1.0;
-  },
-
-  confirmAndAppendNewCard() {
-    this.captureCurrentZoneInputs();
-    const z = (this.activeZone === "v2") ? "v2" : "v1";
-
-    const maChu = document.getElementById("addMaChu").value.trim();
-    const maSo = document.getElementById("addMaSo").value.trim();
-    const khoi = document.getElementById("addKhoiLop").value.trim();
-    const loai = document.getElementById("addLoaiLop").value.trim() || "LEC";
-    const hk = document.getElementById("addHocKy").value.trim();
-    const sv = document.getElementById("addSoSv").value;
-    const gio = document.getElementById("addSoGio").value;
-    const heSo = document.getElementById("addHeSo").value;
-
-    if (!maChu || !maSo) return alert("Vui lòng nhập Mã chữ và Mã số học phần!");
-
-    const newRow = (z === "v1")
-      ? [maChu, maSo, khoi, loai, hk, sv, heSo, gio]
-      : [maChu, maSo, khoi, loai, hk, sv, gio, heSo];
-
-    this.zoneData[z].push(newRow);
-    this.closeAddPopup();
-    this.switchZone(z);
-    this.enableSaveBtn();
-  },
-
-  buildSheetRowsForZone(zoneKey) {
-    const rows = this.zoneData[zoneKey] || [];
-    return rows.map(r => {
-      const sheetRow = new Array(18).fill("");
-      sheetRow[1] = r[0] || "";
-      sheetRow[2] = r[1] || "";
-      sheetRow[5] = r[2] || "";
-      sheetRow[6] = r[3] || "";
-      sheetRow[7] = r[4] || "";
-
-      if (zoneKey === "v1") {
-        sheetRow[8] = r[5] || "";
-        sheetRow[11] = r[6] || "";
-        sheetRow[10] = r[7] || "";
-      } else if (zoneKey === "v2") {
-        sheetRow[9] = r[5] || "";
-        sheetRow[10] = r[6] || "";
-        sheetRow[11] = r[7] || "";
-      } else {
-        sheetRow[10] = r[5] || "";
-      }
-      return sheetRow;
-    });
-  },
-
-  async saveAllChanges() {
-    if (this.isCurrentLocked) return;
-    this.captureCurrentZoneInputs();
-
-    const btn = document.getElementById("btnSaveDetails");
-    btn.disabled = true;
-    btn.innerText = "⏳ Đang lưu...";
-
-    const payload = {
-      maGV: this.currentMaGV,
-      zones: {
-        zone_1: this.buildSheetRowsForZone("v1"),
-        zone_2: this.buildSheetRowsForZone("v2"),
-        zone_3: this.buildSheetRowsForZone("v3"),
-        zone_4: this.buildSheetRowsForZone("v4")
-      },
-      zone8: this.zoneData.v8
-    };
-
-    const res = await window.GasApi.call("saveTeacherDetails", payload);
-    btn.innerText = "💾 CẬP NHẬT";
-
-    if (res && res.success) {
-      alert(`✅ ${res.message}\nTổng giờ quy chuẩn mới: ${Number(res.totalQuyChuan || 0).toFixed(2)}`);
-      this.disableSaveBtn();
-      if (window.TeachersModule) {
-        window.TeachersModule.reloadTeachersList();
-      }
+          console.log(`➕ [THÊM LỚP TỪ TKB] Đã thêm ${selectedClasses.length} lớp vào bảng kê của ${this.currentMaGV}`);
+          this.renderClasses();
+        }
+      });
     } else {
-      this.enableSaveBtn();
-      alert("❌ " + (res ? res.message : "Lưu dữ liệu thất bại!"));
+      // Fallback thêm 1 dòng trống nếu chưa mở TkbPicker
+      this.classes.push({
+        maChu: "", maSo: "", tenMon: "", khoiLop: "", loaiLop: "LEC",
+        hocKy: "1", soSV: 0, heSoLop: 1, heSoMon: 1, heSo: 1, soGio: 0, quyChuan: 0
+      });
+      this.renderClasses();
     }
+  },
+
+  async save() {
+    if (this.isLocked) {
+      alert("Bảng kê đang bị KHÓA, không thể lưu!");
+      return;
+    }
+
+    const btnSave = document.getElementById("btnSaveTeacherDetails");
+    const oldText = btnSave ? btnSave.innerHTML : "💾 CẬP NHẬT";
+    if (btnSave) {
+      btnSave.disabled = true;
+      btnSave.innerHTML = "⏳ Đang lưu...";
+    }
+
+    try {
+      const payloadClasses = this.classes.map(c => {
+        const hsLop = parseFloat(c.heSoLop) || 1;
+        const hsMon = parseFloat(c.heSoMon) || 1;
+        const soGio = parseFloat(c.soGio) || 0;
+        return {
+          ...c,
+          heSoLop: hsLop,
+          heSoMon: hsMon,
+          heSo: Number((hsLop * hsMon).toFixed(4)),
+          soGio: soGio,
+          quyChuan: Number((soGio * hsLop * hsMon).toFixed(2))
+        };
+      });
+
+      const res = await GasApi.call("saveTeacherDetails", {
+        maGV: this.currentMaGV,
+        classes: payloadClasses
+      });
+
+      console.group(`💾 [LƯU BẢNG KÊ] GV: ${this.currentMaGV}`);
+      console.log("Kết quả:", res.message, "| Tổng quy chuẩn mới:", res.totalQuyChuan);
+      if (Array.isArray(res.debugLogs)) {
+        res.debugLogs.forEach(line => console.log("  →", line));
+      }
+      console.groupEnd();
+
+      alert("✅ " + (res.message || "Đã lưu bảng kê thành công!"));
+
+      // Làm mới danh sách tổng quan ngoài Dashboard nếu có
+      if (typeof TeachersGrid !== "undefined" && typeof TeachersGrid.load === "function") {
+        TeachersGrid.load();
+      }
+    } catch (err) {
+      console.error("❌ [LỖI LƯU BẢNG KÊ]:", err);
+      alert("❌ Lỗi khi lưu: " + err.message);
+    } finally {
+      if (btnSave) {
+        btnSave.disabled = false;
+        btnSave.innerHTML = oldText;
+      }
+    }
+  },
+
+  escapeHtml(str) {
+    return String(str || "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
   }
 };
