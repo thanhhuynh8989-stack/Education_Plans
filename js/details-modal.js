@@ -1,5 +1,5 @@
 // ============================================================================
-// MODULE MODAL CHI TIẾT BẢNG KÊ (KHỚP VỚI BACKEND getTeacherDetails / saveTeacherDetails)
+// MODULE MODAL CHI TIẾT BẢNG KÊ GIẢNG VIÊN
 // ============================================================================
 window.DetailsModule = {
   currentMaGV: "",
@@ -35,16 +35,14 @@ window.DetailsModule = {
         `<span style="color:#d93025; font-weight:700;">🔒 Bảng kê đang ở chế độ CHỈ XEM (Đã khóa). Tổng quy chuẩn: ${Number(res.totalQuyChuan || 0).toFixed(2)}</span>`;
     } else {
       document.getElementById("modalTeacherSub").innerText =
-        `Chỉnh sửa trực tiếp và bấm CẬP NHẬT để lưu đồng bộ 2 chiều. Tổng quy chuẩn hiện tại: ${Number(res.totalQuyChuan || 0).toFixed(2)}`;
+        `Chỉnh sửa trực tiếp và bấm CẬP NHẬT để lưu. Tổng quy chuẩn hiện tại: ${Number(res.totalQuyChuan || 0).toFixed(2)}`;
     }
 
-    // Chuyển đổi dữ liệu từ res.zones (zone_1..zone_4) & res.zone8 sang state Frontend
     const z1Raw = (res.zones && res.zones.zone_1 && res.zones.zone_1.rows) || [];
     const z2Raw = (res.zones && res.zones.zone_2 && res.zones.zone_2.rows) || [];
     const z3Raw = (res.zones && res.zones.zone_3 && res.zones.zone_3.rows) || [];
     const z4Raw = (res.zones && res.zones.zone_4 && res.zones.zone_4.rows) || [];
 
-    // Cột trên file cá nhân (0-based): B=1(Mã chữ), C=2(Mã số), F=5(Khối), G=6(Loại), H=7(HK), I=8(SV), J=9(ĐV), K=10(Giờ), L=11(Hệ số)
     this.zoneData.v1 = z1Raw
       .filter(r => r.cells && (r.cells[1] || r.cells[2]))
       .map(r => [r.cells[1], r.cells[2], r.cells[5], r.cells[6], r.cells[7], r.cells[8], r.cells[11], r.cells[10]]);
@@ -220,7 +218,6 @@ window.DetailsModule = {
       const sel = document.getElementById("catalogSelect");
       sel.innerHTML = "<option>⏳ Đang tải danh mục lớp từ TKB...</option>";
       const res = await window.GasApi.call("getCompressedTkbCatalog", {});
-      // Backend trả về res.items dạng mảng nén 12 cột: [HK, MaChu, MaSo, TenMon, SoTC, KhoiLop, LoaiLop, MaGV, TenGV, SoGio, SoSV, HeSo]
       const rawItems = (res && res.success) ? (res.items || []) : [];
       this.tkbCatalogCache = rawItems.map(arr => ({
         hocky: arr[0] || "",
@@ -295,10 +292,6 @@ window.DetailsModule = {
     this.enableSaveBtn();
   },
 
-  /**
-   * Chuyển đổi mảng thẻ Frontend sang mảng 18 cột (A..R) của sheet cá nhân Backend
-   * B=1(MaChu), C=2(MaSo), F=5(Khoi), G=6(Loai), H=7(HK), I=8(SV_V1), J=9(DV_V2), K=10(Gio), L=11(HeSo)
-   */
   buildSheetRowsForZone(zoneKey) {
     const rows = this.zoneData[zoneKey] || [];
     return rows.map(r => {
@@ -332,7 +325,6 @@ window.DetailsModule = {
     btn.disabled = true;
     btn.innerText = "⏳ Đang lưu...";
 
-    // Khớp đúng action saveTeacherDetails của Backend (tự động ghi file cá nhân & đồng bộ về TKB tổng)
     const payload = {
       maGV: this.currentMaGV,
       zones: {
