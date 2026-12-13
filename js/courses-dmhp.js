@@ -12,7 +12,6 @@ window.CoursesModule = {
     tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;">⏳ Đang tải danh sách lớp học phần...</td></tr>';
 
     const res = await window.GasApi.call("getAccessibleClasses", {});
-    // Backend trả về res.classes với các trường tkbRowIndex, tenMon
     this.allClasses = (res && res.success) ? (res.classes || res.data || []) : [];
     this.filterClasses();
   },
@@ -55,7 +54,6 @@ window.CoursesModule = {
       .find(t => t.maGV.toUpperCase() === newMaGV.toUpperCase());
     const newTenGV = teacherObj ? teacherObj.hoTen : "";
 
-    // Khớp chính xác payload Backend: { tkbRowIndex, newMaGV, newTenGV }
     const res = await window.GasApi.call("updateClassAssignment", {
       tkbRowIndex: tkbRowIndex,
       newMaGV: newMaGV,
@@ -76,7 +74,6 @@ window.CoursesModule = {
     if (badge) badge.innerText = "Đang tải...";
     if (container) container.innerHTML = '<div style="text-align:center; padding:30px;">⏳ Đang nạp Danh mục Học phần...</div>';
 
-    // Khớp action getDmHocPhan của Backend
     const res = await window.GasApi.call("getDmHocPhan", {});
     if (!res || !res.success) {
       if (badge) badge.innerText = "⚠️ Lỗi tải";
@@ -84,7 +81,6 @@ window.CoursesModule = {
       return;
     }
 
-    // Chuyển đổi cấu trúc ma trận ngang (coefficients: {LEC, LAB...}) của Backend sang pairs UI
     this.dmhpMasterData = (res.courses || []).map((c, idx) => {
       const pairs = [];
       const coefObj = c.coefficients || {};
@@ -271,19 +267,12 @@ window.CoursesModule = {
         }
       });
 
-      // Khớp action updateDmHocPhan của Backend
       const res = await window.GasApi.call("updateDmHocPhan", {
         rowIndex: item.rowIndex,
         maChu: item.maChu,
         maSo: item.maSo,
         tenHP: item.tenHP,
-        boMonQL: item.boMonQL,
-        khoaQL: item.khoaQL,
-        boMon: item.boMon,
-        coefficients: coefficients,
-        gioDayMax: item.gioDayMax,
-        gioThMax: item.gioThMax,
-        soTC: item.soTC
+        coefficients: coefficients
       });
 
       if (res && res.success) {
