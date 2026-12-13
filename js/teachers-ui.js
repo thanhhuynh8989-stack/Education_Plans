@@ -17,7 +17,6 @@ window.TeachersModule = {
       return;
     }
 
-    // Backend trả về res.teachers
     this.allTeachers = res.teachers || res.data || [];
     this.populateFilterDropdowns();
     this.filterTeachers();
@@ -140,7 +139,6 @@ window.TeachersModule = {
     btn.disabled = true;
     btn.innerText = "⏳ Đang xử lý...";
 
-    // Khớp action toggleMasterLock với payload { isLocked }
     const res = await window.GasApi.call("toggleMasterLock", { isLocked: nextState });
     btn.disabled = false;
 
@@ -166,7 +164,6 @@ window.TeachersModule = {
 
     this.setLockBtnState(btnEl, newLockStatus);
 
-    // Khớp action toggleTeacherLock của Backend
     const res = await window.GasApi.call("toggleTeacherLock", {
       maGV: maGV,
       isLocked: newLockStatus
@@ -206,7 +203,7 @@ window.TeachersModule = {
     progBox.style.display = "block";
     progBar.style.width = "0%";
     progPct.innerText = "0%";
-    progLbl.innerText = "⏳ Đang khởi tạo hàng chờ đồng bộ...";
+    progLbl.innerText = "⏳ Đang đồng bộ dữ liệu...";
 
     const maGvList = this.filteredTeachers.map(t => t.maGV);
     const res = await window.GasApi.call("startBatchSync", { maGvList });
@@ -224,29 +221,6 @@ window.TeachersModule = {
         progBox.style.display = "none";
         this.reloadTeachersList();
       }, 1500);
-      return;
     }
-
-    const queueKey = res.queueKey;
-    if (this.syncPollingTimer) clearInterval(this.syncPollingTimer);
-    this.syncPollingTimer = setInterval(async () => {
-      const pRes = await window.GasApi.call("getQueueStatus", { queueKey });
-      if (pRes && pRes.success && pRes.data) {
-        const st = pRes.data;
-        const pct = st.total > 0 ? Math.round((st.processed / st.total) * 100) : 0;
-        progBar.style.width = `${pct}%`;
-        progPct.innerText = `${pct}%`;
-        progLbl.innerText = `⏳ Đang xử lý: ${st.processed}/${st.total} giảng viên...`;
-
-        if (st.status === "COMPLETED") {
-          clearInterval(this.syncPollingTimer);
-          progLbl.innerText = "✅ Hoàn thành đồng bộ dữ liệu toàn bộ giảng viên!";
-          setTimeout(() => {
-            progBox.style.display = "none";
-            this.reloadTeachersList();
-          }, 1500);
-        }
-      }
-    }, 2500);
   }
 };
