@@ -3,6 +3,10 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <!-- Thêm dòng này để dọn cảnh báo deprecation trên Chrome/Android -->
+  <meta name="mobile-web-app-capable" content="yes">
+  <!-- Giữ lại dòng cũ này để vẫn tương thích với iOS Safari -->
+  <meta name="apple-mobile-web-app-capable" content="yes">
   <title>Hệ Thống Quản Lý Khối Lượng Giảng Dạy - DTU</title>
   <link rel="stylesheet" href="css/style.css?v=6">
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
@@ -257,7 +261,7 @@
   <script src="js/api.js?v=6"></script>
   <script src="js/auth-sso.js?v=6"></script>
   <script src="js/teachers-ui.js?v=6"></script>
-  <script src="js/details-modal.js?v=13"></script>
+  <script src="js/details-modal.js?v=14"></script>
   <script src="js/courses-dmhp.js?v=6"></script>
   <script src="js/reports-upload.js?v=6"></script>
   <script src="js/main.js?v=6"></script>
