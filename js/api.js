@@ -1,5 +1,5 @@
 // ============================================================================
-// MODULE GIAO TIẾP API VỚI GOOGLE APPS SCRIPT BACKEND (js/api.js)
+// MODULE GIAO TIẾP API VỚI GOOGLE APPS SCRIPT BACKEND
 // ============================================================================
 window.GasApi = {
   async call(action, payload = {}) {
@@ -29,7 +29,6 @@ window.GasApi = {
 
       const data = await response.json();
 
-      // Khớp đúng mã lỗi UNAUTHORIZED của Backend GAS
       const isUnauthorized = data && (data.code === "UNAUTHORIZED" || data.expired === true);
       if (isUnauthorized && action !== "loginSSO" && action !== "loginManual") {
         alert("⚠️ Phiên làm việc đã hết hạn. Vui lòng đăng nhập lại!");
