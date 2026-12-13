@@ -1,5 +1,5 @@
 // ============================================================================
-// js/details-modal.js - MODAL CHI TIẾT BẢNG KÊ (KHỚP CẤU HÌNH SHEET CONFIG)
+// js/details-modal.js - MODAL CHI TIẾT BẢNG KÊ (ĐỒNG BỘ FORM THÊM MỚI V1..V4)
 // ============================================================================
 
 window.DetailsModule = {
@@ -7,16 +7,135 @@ window.DetailsModule = {
   currentHoTen: "",
   isLocked: false,
   classes: [],
-  zonesData: { v1: [], v2: [], v3: [], v4: [], v58: [] },
+  zonesData: {
+    v1: [],
+    v2: [],
+    v3: [],
+    v4: [],
+    v5: [],
+    v6: []
+  },
   currentZone: "v1",
   sourceType: "",
   sourceFileName: "",
   fileUrl: "",
   catalogList: [],
 
-  init() {},
+  init() {
+    this.ensureZoneTabsStructure();
+  },
 
-  // Chuẩn hóa dữ liệu từng dòng từ backend (hỗ trợ cả khóa cũ lẫn khóa theo tên trường CONFIG)
+  // Đảm bảo thanh tab luôn có đủ 6 tab: v1, v2, v3, v4, v5, v6 (tự nâng cấp nếu HTML đang dùng v58)
+  ensureZoneTabsStructure() {
+    const v58Btn = document.querySelector('.zone-tab[data-zone="v58"]');
+    if (v58Btn) {
+      v58Btn.setAttribute("data-zone", "v5");
+      v58Btn.setAttribute("onclick", "window.DetailsModule.switchZone('v5')");
+      v58Btn.textContent = "Vùng 5: Coi thi, SH & CVHT";
+
+      if (!document.querySelector('.zone-tab[data-zone="v6"]')) {
+        const v6Btn = v58Btn.cloneNode(true);
+        v6Btn.classList.remove("active");
+        v6Btn.setAttribute("data-zone", "v6");
+        v6Btn.setAttribute("onclick", "window.DetailsModule.switchZone('v6')");
+        v6Btn.textContent = "Vùng 6: Hoạt động khoa học";
+        v58Btn.insertAdjacentElement("afterend", v6Btn);
+      }
+    }
+  },
+
+  // Tạo bộ 3 mục cố định cho Vùng 5 (Coi thi, Sinh hoạt chuyên môn, Cố vấn học tập)
+  buildDefaultV5Items(rawList = []) {
+    const findMatch = (keywords) => {
+      return (rawList || []).find(item => {
+        const name = String(item?.tenMon || item?.tenHocPhan || item?.noiDung || "").toLowerCase();
+        return keywords.some(k => name.includes(k));
+      }) || {};
+    };
+
+    const coiThiRaw = findMatch(["coi thi"]);
+    const sinhHoatRaw = findMatch(["sinh hoạt", "sinh hoat", "tổ bộ môn", "chuyên môn"]);
+    const cvhtRaw = findMatch(["cố vấn", "co van", "cvht"]);
+
+    const parseV5Row = (raw, fixedTitle, hasSummer, rowNum) => {
+      const hk1 = parseFloat(raw.hocKy1 ?? raw.hk1 ?? raw.M) || 0;
+      const hk2 = parseFloat(raw.hocKy2 ?? raw.hk2 ?? raw.N) || 0;
+      const hkHe = hasSummer ? (parseFloat(raw.hocKyHe ?? raw.hkHe ?? raw.O) || 0) : 0;
+      const fallbackQc = parseFloat(raw.quyChuan) || 0;
+      const finalHk1 = (hk1 === 0 && hk2 === 0 && hkHe === 0 && fallbackQc > 0) ? fallbackQc : hk1;
+      const quyChuan = Number((finalHk1 + hk2 + hkHe).toFixed(2));
+
+      return {
+        ...raw,
+        rowNum,
+        tenMon: fixedTitle,
+        hasSummer,
+        hocKy1: finalHk1,
+        hocKy2: hk2,
+        hocKyHe: hkHe,
+        soGio: quyChuan,
+        heSoLop: 1,
+        heSoMon: 1,
+        heSo: 1,
+        quyChuan
+      };
+    };
+
+    return [
+      parseV5Row(coiThiRaw, "5. Coi thi", true, 252),
+      parseV5Row(sinhHoatRaw, "6. Sinh hoạt chuyên môn", false, 255),
+      parseV5Row(cvhtRaw, "7. Cố vấn học tập", false, 258)
+    ];
+  },
+
+  // Tạo bộ 4 mục nhỏ cố định cho Vùng 6 (Mục 8: Hoạt động khoa học - ghi vào cột N, dòng 262..265)
+  buildDefaultV6Items(rawList = []) {
+    const cleanList = (rawList || []).filter(item => {
+      const name = String(item?.tenMon || item?.tenHocPhan || item?.noiDung || "").toLowerCase();
+      return !name.includes("coi thi") && !name.includes("sinh hoạt") && !name.includes("cố vấn");
+    });
+
+    const defaults = [
+      { stt: 1, defaultTitle: "Đề tài NCKH", editableTitle: false, rowNum: 262, cellN: "N262" },
+      { stt: 2, defaultTitle: "Hướng dẫn sinh viên NCKH", editableTitle: false, rowNum: 263, cellN: "N263" },
+      { stt: 3, defaultTitle: "Hoạt động khác 1", editableTitle: true, rowNum: 264, cellN: "N264" },
+      { stt: 4, defaultTitle: "Hoạt động khác 2", editableTitle: true, rowNum: 265, cellN: "N265" }
+    ];
+
+    return defaults.map((def, index) => {
+      let matched = cleanList[index] || {};
+      if (index === 0) {
+        matched = cleanList.find(x => /đề tài|de tai/i.test(String(x?.tenMon || x?.noiDung || ""))) || cleanList[0] || {};
+      } else if (index === 1) {
+        matched = cleanList.find(x => /hướng dẫn|huong dan/i.test(String(x?.tenMon || x?.noiDung || ""))) || cleanList[1] || {};
+      }
+
+      const rawTitle = String(matched.tenMon || matched.tenHocPhan || matched.noiDung || "").trim();
+      const title = def.editableTitle
+        ? (rawTitle || def.defaultTitle)
+        : def.defaultTitle;
+
+      const valN = parseFloat(matched.quyChuan ?? matched.cotN ?? matched.N ?? matched.soGio ?? matched.gioGiang) || 0;
+
+      return {
+        ...matched,
+        stt: def.stt,
+        rowNum: def.rowNum,
+        cellN: def.cellN,
+        editableTitle: def.editableTitle,
+        tenMon: title,
+        noiDung: title,
+        cotN: Number(valN.toFixed(2)),
+        soGio: Number(valN.toFixed(2)),
+        heSoLop: 1,
+        heSoMon: 1,
+        heSo: 1,
+        quyChuan: Number(valN.toFixed(2))
+      };
+    });
+  },
+
+  // Chuẩn hóa dữ liệu từng dòng từ backend theo đúng quy tắc từng vùng
   normalizeIncomingItem(raw, zoneKey) {
     if (!raw || typeof raw !== "object") return null;
 
@@ -43,85 +162,96 @@ window.DetailsModule = {
     }
 
     if (zoneKey === "v2") {
-      const soTinChi = parseFloat(raw.soTinChi ?? raw.soTC) || 0;
-      const donViTinh = String(raw.donViTinh ?? raw.donViTinhGioHD ?? raw.dvt ?? "SV").trim();
-      const soLuongHD = parseFloat(raw.soLuongHD ?? raw.soLuong ?? raw.soSV) || 0;
-      const heSo = parseFloat(raw.heSo ?? raw.heSoLop ?? raw.heSoTrungBinh) || 1;
-      const soGio = parseFloat(raw.soGio ?? raw.soGioGiangDay) || 0;
-      const calcBase = soLuongHD > 0 ? soLuongHD : soGio;
-      const quyChuan = parseFloat(raw.quyChuan) || Number((calcBase * heSo).toFixed(2));
+      const rawDvt = String(raw.donViTinh ?? raw.donViTinhGioHD ?? raw.dvt ?? "Giờ").trim();
+      const donViTinh = /bài|bai/i.test(rawDvt) ? "Bài" : "Giờ";
+      const soLuong = parseFloat(raw.soLuong ?? raw.soLuongHD ?? raw.soSV ?? raw.soGio) || 0;
+      let heSo = parseFloat(raw.heSo ?? raw.heSoLop ?? raw.heSoTrungBinh);
+      if (isNaN(heSo) || heSo <= 0) heSo = 1;
+
+      const quyChuan = parseFloat(raw.quyChuan) || Number((soLuong * heSo).toFixed(2));
       return {
         ...raw,
         maChu, maSo, tenMon, khoiLop, loaiLop, hocKy,
-        soTinChi, donViTinh, soLuongHD,
-        soSV: soLuongHD,
-        heSo, heSoLop: heSo, heSoMon: 1,
-        soGio: soLuongHD,
+        donViTinh,
+        soLuong,
+        soLuongHD: soLuong,
+        soSV: soLuong,
+        soGio: soLuong,
+        heSo,
+        heSoLop: heSo,
+        heSoMon: 1,
         quyChuan
       };
     }
 
     if (zoneKey === "v3") {
-      const lanThi = String(raw.lanThi ?? "1").trim();
-      const donViTinh = String(raw.donViTinh ?? raw.dvt ?? "Bài").trim();
-      const soBaiCham = parseFloat(raw.soBaiCham ?? raw.soLuong ?? raw.soSV) || 0;
-      const heSo = parseFloat(raw.heSo ?? raw.heSoLop ?? raw.heSoMon) || 0.04;
-      const quyChuan = parseFloat(raw.quyChuan) || Number((soBaiCham * heSo).toFixed(2));
+      const candSV = parseFloat(raw.soSV) || 0;
+      const candLuong = parseFloat(raw.soLuong ?? raw.soBaiCham) || 0;
+      const candHsLop = parseFloat(raw.heSoLop) || 0;
+      const candHsMon = parseFloat(raw.heSoMon) || 0;
+      const candHs = parseFloat(raw.heSo) || 0;
+      const candQc = parseFloat(raw.quyChuan) || 0;
+
+      let soLuong = candLuong || candSV;
+      let heSo = candHsMon > 0 && candHsMon < 1 ? candHsMon : (candHs > 0 && candHs < 5 ? candHs : (candHsLop > 0 && candHsLop < 5 ? candHsLop : 0.04));
+
+      if (soLuong <= 1 && candHs >= 5) {
+        soLuong = candHs;
+        heSo = (candQc > 0 && soLuong > 0) ? Number((candQc / soLuong).toFixed(4)) : 0.04;
+      } else if (soLuong <= 1 && candHsLop >= 5) {
+        soLuong = candHsLop;
+        heSo = (candQc > 0 && soLuong > 0) ? Number((candQc / soLuong).toFixed(4)) : 0.04;
+      }
+
+      const quyChuan = candQc > 0 ? Number(candQc.toFixed(2)) : Number((soLuong * heSo).toFixed(2));
       return {
         ...raw,
         maChu, maSo, tenMon, khoiLop, loaiLop, hocKy,
-        lanThi, donViTinh, soBaiCham,
-        soSV: soBaiCham,
-        heSo, heSoLop: heSo, heSoMon: 1,
-        soGio: soBaiCham,
+        lanThi: String(raw.lanThi ?? "1").trim(),
+        donViTinh: "Bài",
+        soLuong,
+        soBaiCham: soLuong,
+        soSV: soLuong,
+        soGio: soLuong,
+        heSo,
+        heSoLop: heSo,
+        heSoMon: 1,
         quyChuan
       };
     }
 
     if (zoneKey === "v4") {
-      const lanThi = String(raw.lanThi ?? "1").trim();
-      const donViTinh = String(raw.donViTinh ?? raw.dvt ?? "Đề").trim();
-      const soDe = parseFloat(raw.soDe ?? raw.soLuong ?? raw.soSV) || 0;
-      const heSo = parseFloat(raw.heSo ?? raw.heSoLop ?? raw.heSoMon) || 0.8;
-      const quyChuan = parseFloat(raw.quyChuan) || Number((soDe * heSo).toFixed(2));
+      const candQc = parseFloat(raw.quyChuan) || 0;
+      let soDe = raw.soDe !== undefined
+        ? (parseFloat(raw.soDe) || 0)
+        : (raw.soLuong !== undefined ? (parseFloat(raw.soLuong) || 0) : (parseFloat(raw.soSV) || 0));
+
+      let heSo = parseFloat(raw.heSo ?? raw.heSoMon ?? raw.heSoLop);
+      if (isNaN(heSo) || heSo <= 0) heSo = 0.8;
+
+      if (candQc === 0 && soDe === 1 && heSo === 1 && raw.soDe === undefined && raw.soLuong === undefined) {
+        soDe = 0;
+        heSo = 0.8;
+      }
+
+      const quyChuan = Number((soDe * heSo).toFixed(2));
       return {
         ...raw,
         maChu, maSo, tenMon, khoiLop, loaiLop, hocKy,
-        lanThi, donViTinh, soDe,
+        lanThi: String(raw.lanThi ?? "1").trim(),
+        donViTinh: "Đề",
+        soDe,
+        soLuong: soDe,
         soSV: soDe,
-        heSo, heSoLop: heSo, heSoMon: 1,
         soGio: soDe,
+        heSo,
+        heSoLop: heSo,
+        heSoMon: 1,
         quyChuan
       };
     }
 
-    // Vùng 5, 6, 7 & Vùng 8 (NCKH / Hoạt động khác)
-    const hk1 = parseFloat(raw.hocKy1 ?? raw.hk1) || 0;
-    const hk2 = parseFloat(raw.hocKy2 ?? raw.hk2) || 0;
-    const hkHe = parseFloat(raw.hocKyHe ?? raw.hkHe) || 0;
-    const isHoatDongKhac = Boolean(
-      raw.isVung567 ||
-      hk1 > 0 || hk2 > 0 || hkHe > 0 ||
-      /coi thi|sinh hoạt|cố vấn/i.test(tenMon)
-    );
-    const qcDirect = parseFloat(raw.quyChuan ?? raw.soGio ?? raw.gioGiang) || 0;
-    const quyChuan = isHoatDongKhac
-      ? Number(((hk1 + hk2 + hkHe) || qcDirect).toFixed(2))
-      : Number(qcDirect.toFixed(2));
-
-    return {
-      ...raw,
-      maChu, maSo, tenMon, khoiLop, loaiLop, hocKy,
-      isVung567: isHoatDongKhac,
-      hocKy1: hk1,
-      hocKy2: hk2,
-      hocKyHe: hkHe,
-      soGio: quyChuan,
-      heSoLop: 1,
-      heSoMon: 1,
-      heSo: 1,
-      quyChuan
-    };
+    return raw;
   },
 
   isMeaningfulRow(item) {
@@ -133,18 +263,16 @@ window.DetailsModule = {
       String(item.khoiLop || "").trim()
     );
     const hasNum = (parseFloat(item.soSV) || 0) > 0 ||
-                   (parseFloat(item.soLuongHD) || 0) > 0 ||
-                   (parseFloat(item.soBaiCham) || 0) > 0 ||
+                   (parseFloat(item.soLuong) || 0) > 0 ||
                    (parseFloat(item.soDe) || 0) > 0 ||
                    (parseFloat(item.soGio || item.gioGiang) || 0) > 0 ||
-                   (parseFloat(item.hocKy1) || 0) > 0 ||
-                   (parseFloat(item.hocKy2) || 0) > 0 ||
-                   (parseFloat(item.hocKyHe) || 0) > 0 ||
                    (parseFloat(item.quyChuan) || 0) > 0;
     return hasText || hasNum;
   },
 
   async openDetailsModal(maGV, hoTen) {
+    this.ensureZoneTabsStructure();
+
     this.currentMaGV = maGV;
     this.currentHoTen = hoTen || maGV;
     this.currentZone = "v1";
@@ -185,21 +313,16 @@ window.DetailsModule = {
       const rawV2 = Array.isArray(zones.v2) ? zones.v2 : [];
       const rawV3 = Array.isArray(zones.v3) ? zones.v3 : [];
       const rawV4 = Array.isArray(zones.v4) ? zones.v4 : [];
-      // Gộp cả v5, v6, v7, v8 nếu backend trả tách vùng
-      const rawV58 = [
-        ...(Array.isArray(zones.v5) ? zones.v5 : []),
-        ...(Array.isArray(zones.v6) ? zones.v6 : []),
-        ...(Array.isArray(zones.v7) ? zones.v7 : []),
-        ...(Array.isArray(zones.v8) ? zones.v8 : []),
-        ...(Array.isArray(zones.v58) ? zones.v58 : [])
-      ];
+      const rawV5 = Array.isArray(zones.v5) ? zones.v5 : (Array.isArray(zones.v58) ? zones.v58 : []);
+      const rawV6 = Array.isArray(zones.v6) ? zones.v6 : (Array.isArray(zones.v8) ? zones.v8 : (Array.isArray(zones.v58) ? zones.v58 : []));
 
       this.zonesData = {
         v1: rawV1.map(x => this.normalizeIncomingItem(x, "v1")).filter(x => this.isMeaningfulRow(x)),
         v2: rawV2.map(x => this.normalizeIncomingItem(x, "v2")).filter(x => this.isMeaningfulRow(x)),
         v3: rawV3.map(x => this.normalizeIncomingItem(x, "v3")).filter(x => this.isMeaningfulRow(x)),
         v4: rawV4.map(x => this.normalizeIncomingItem(x, "v4")).filter(x => this.isMeaningfulRow(x)),
-        v58: rawV58.map(x => this.normalizeIncomingItem(x, "v58")).filter(x => this.isMeaningfulRow(x))
+        v5: this.buildDefaultV5Items(rawV5),
+        v6: this.buildDefaultV6Items(rawV6)
       };
       this.classes = this.zonesData.v1;
 
@@ -247,12 +370,16 @@ window.DetailsModule = {
       v2: "Vùng 2: Hướng dẫn / Đồ án",
       v3: "Vùng 3: Chấm bài",
       v4: "Vùng 4: Đề thi",
-      v58: "Vùng 5–8: Coi thi, SH, CVHT & NCKH"
+      v5: "Vùng 5: Coi thi, SH & CVHT",
+      v6: "Vùng 6: Hoạt động khoa học"
     };
     document.querySelectorAll(".zone-tab").forEach(btn => {
       const z = btn.getAttribute("data-zone");
-      const count = (this.zonesData[z] || []).length;
-      if (labels[z]) {
+      if (!labels[z]) return;
+      if (z === "v5" || z === "v6") {
+        btn.textContent = labels[z];
+      } else {
+        const count = (this.zonesData[z] || []).length;
         btn.textContent = count > 0 ? `${labels[z]} (${count})` : labels[z];
       }
     });
@@ -280,40 +407,40 @@ window.DetailsModule = {
     }
 
     if (zoneKey === "v2") {
-      const sl = parseFloat(c.soLuongHD ?? c.soSV ?? c.soGio) || 0;
-      const hs = parseFloat(c.heSo ?? c.heSoLop) || 1;
-      const calc = sl * hs;
-      if (calc === 0 && parseFloat(c.quyChuan) > 0) return Number(parseFloat(c.quyChuan).toFixed(2));
-      return Number(calc.toFixed(2));
+      const sl = parseFloat(c.soLuong ?? c.soLuongHD ?? c.soSV) || 0;
+      const hs = parseFloat(c.heSo) || 1;
+      return Number((sl * hs).toFixed(2));
     }
 
     if (zoneKey === "v3") {
-      const soBai = parseFloat(c.soBaiCham ?? c.soSV ?? c.soGio) || 0;
-      const hs = parseFloat(c.heSo ?? c.heSoLop) || 0.04;
-      const calc = soBai * hs;
-      if (calc === 0 && parseFloat(c.quyChuan) > 0) return Number(parseFloat(c.quyChuan).toFixed(2));
-      return Number(calc.toFixed(2));
+      const sl = parseFloat(c.soLuong ?? c.soBaiCham ?? c.soSV) || 0;
+      const hs = parseFloat(c.heSo) || 0.04;
+      return Number((sl * hs).toFixed(2));
     }
 
     if (zoneKey === "v4") {
-      const soDe = parseFloat(c.soDe ?? c.soSV ?? c.soGio) || 0;
-      const hs = parseFloat(c.heSo ?? c.heSoLop) || 0.8;
-      const calc = soDe * hs;
-      if (calc === 0 && parseFloat(c.quyChuan) > 0) return Number(parseFloat(c.quyChuan).toFixed(2));
-      return Number(calc.toFixed(2));
+      const soDe = parseFloat(c.soDe ?? c.soLuong ?? c.soSV) || 0;
+      const hs = parseFloat(c.heSo) || 0.8;
+      return Number((soDe * hs).toFixed(2));
     }
 
-    // Vùng 5..8
-    if (c.isVung567) {
-      const sumHK = (parseFloat(c.hocKy1) || 0) + (parseFloat(c.hocKy2) || 0) + (parseFloat(c.hocKyHe) || 0);
-      return Number((sumHK || parseFloat(c.quyChuan) || 0).toFixed(2));
+    if (zoneKey === "v5") {
+      const hk1 = parseFloat(c.hocKy1) || 0;
+      const hk2 = parseFloat(c.hocKy2) || 0;
+      const hkHe = c.hasSummer ? (parseFloat(c.hocKyHe) || 0) : 0;
+      return Number((hk1 + hk2 + hkHe).toFixed(2));
     }
-    return Number((parseFloat(c.quyChuan ?? c.soGio) || 0).toFixed(2));
+
+    if (zoneKey === "v6") {
+      return Number((parseFloat(c.cotN ?? c.quyChuan) || 0).toFixed(2));
+    }
+
+    return 0;
   },
 
   calcAllZonesTotal() {
     const sumZone = (zKey) => (this.zonesData[zKey] || []).reduce((s, item) => s + this.calcRowQuyChuan(item, zKey), 0);
-    return sumZone("v1") + sumZone("v2") + sumZone("v3") + sumZone("v4") + sumZone("v58");
+    return sumZone("v1") + sumZone("v2") + sumZone("v3") + sumZone("v4") + sumZone("v5") + sumZone("v6");
   },
 
   updateHeaderSummary() {
@@ -332,185 +459,141 @@ window.DetailsModule = {
     subEl.textContent = `${lockNotice} • ${sourceBadge} • Tổng quy chuẩn: ${totalAll.toFixed(2)} giờ`;
   },
 
-  // Trả về danh sách các trường số liệu/thuộc tính hiển thị trong thân thẻ theo đúng cột CONFIG
-  getZoneEditableFields(zoneKey, item) {
-    if (zoneKey === "v1") {
-      return [
-        { key: "soSV", label: "Số sinh viên", type: "number", step: "1", val: Number(item.soSV || 0) },
-        { key: "heSoLop", label: "Hệ số lớp", type: "number", step: "0.05", val: Number(item.heSoLop || 1) },
-        { key: "heSoMon", label: "Hệ số môn", type: "number", step: "0.05", val: Number(item.heSoMon || 1) },
-        { key: "soGio", label: "Số giờ giảng dạy", type: "number", step: "0.5", val: Number(item.soGio || 0) }
-      ];
+  async ensureCatalogLoaded() {
+    if (this.catalogList.length > 0) return;
+    try {
+      const res = await window.GasApi.call("getAllTkbClasses", {});
+      this.catalogList = (res && (res.classes || res.data)) ? (res.classes || res.data) : [];
+    } catch (e) {
+      this.catalogList = [];
     }
-    if (zoneKey === "v2") {
-      return [
-        { key: "soTinChi", label: "Số tín chỉ", type: "number", step: "1", val: Number(item.soTinChi || 0) },
-        { key: "donViTinh", label: "Đơn vị tính giờ HD", type: "text", val: item.donViTinh || "SV" },
-        { key: "soLuongHD", label: "Số lượng HD", type: "number", step: "1", val: Number(item.soLuongHD || 0) },
-        { key: "heSo", label: "Hệ số", type: "number", step: "0.05", val: Number(item.heSo || 1) }
-      ];
-    }
-    if (zoneKey === "v3") {
-      return [
-        { key: "lanThi", label: "Lần thi", type: "text", val: item.lanThi || "1" },
-        { key: "donViTinh", label: "Đơn vị tính", type: "text", val: item.donViTinh || "Bài" },
-        { key: "soBaiCham", label: "Số bài chấm", type: "number", step: "1", val: Number(item.soBaiCham || 0) },
-        { key: "heSo", label: "Hệ số", type: "number", step: "0.01", val: Number(item.heSo || 0.04) }
-      ];
-    }
-    if (zoneKey === "v4") {
-      return [
-        { key: "lanThi", label: "Lần thi", type: "text", val: item.lanThi || "1" },
-        { key: "donViTinh", label: "Đơn vị tính", type: "text", val: item.donViTinh || "Đề" },
-        { key: "soDe", label: "Số đề", type: "number", step: "1", val: Number(item.soDe || 0) },
-        { key: "heSo", label: "Hệ số", type: "number", step: "0.05", val: Number(item.heSo || 0.8) }
-      ];
-    }
-    // Vùng 5, 6, 7 (Coi thi, Sinh hoạt khoa, CVHT)
-    if (item && item.isVung567) {
-      return [
-        { key: "hocKy1", label: "Học kỳ 1 (Cột M)", type: "number", step: "0.5", val: Number(item.hocKy1 || 0) },
-        { key: "hocKy2", label: "Học kỳ 2 (Cột N)", type: "number", step: "0.5", val: Number(item.hocKy2 || 0) },
-        { key: "hocKyHe", label: "Học kỳ Hè (Cột O)", type: "number", step: "0.5", val: Number(item.hocKyHe || 0) }
-      ];
-    }
-    // Vùng 8 (Đề tài NCKH, Hướng dẫn SV NCKH, Hoạt động khác)
-    return [
-      { key: "quyChuan", label: "Giờ quy chuẩn (Cột N)", type: "number", step: "0.5", val: Number(item.quyChuan || 0) }
-    ];
   },
 
+  // ==========================================================================
+  // FORM THÊM DÒNG MỚI ĐỒNG BỘ CHO VÙNG 1, 2, 3, 4 (TỪ SHEET TKB)
+  // ==========================================================================
   renderInlineAddFormHtml(zoneKey) {
-    if (zoneKey === "v1") return "";
+    if (!["v1", "v2", "v3", "v4"].includes(zoneKey)) return "";
 
-    if (zoneKey === "v58") {
-      return `
-        <div id="inlineZoneAddBox" style="display:none; border:1.5px solid #3b82f6; background:#eff6ff; border-radius:10px; padding:12px 14px; margin-bottom:14px;">
-          <div style="font-weight:700; color:#1d4ed8; font-size:13.5px; margin-bottom:8px;">➕ Thêm hoạt động Vùng 5–8</div>
-          <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap:8px;">
-            <div>
-              <label style="font-size:11px; color:#475569; display:block;">Loại mục</label>
-              <select id="newZ_loaiV58" onchange="window.DetailsModule.onChangeAddV58Type()" style="width:100%; padding:6px 8px; border:1px solid #cbd5e1; border-radius:6px; background:#fff;">
-                <option value="v8">Vùng 8: NCKH / Hoạt động khác</option>
-                <option value="v567">Vùng 5–7: Coi thi / SH Khoa / CVHT</option>
-              </select>
-            </div>
-            <div style="grid-column: span 2;">
-              <label style="font-size:11px; color:#475569; display:block;">Nội dung hoạt động</label>
-              <input type="text" id="newZ_tenMon" placeholder="VD: Đề tài NCKH cấp trường / Coi thi..." style="width:100%; padding:6px 8px; border:1px solid #cbd5e1; border-radius:6px; background:#fff;" />
-            </div>
-            <div id="newZ_v8QcWrap">
-              <label style="font-size:11px; color:#475569; display:block;">Giờ quy chuẩn (Cột N)</label>
-              <input type="number" step="0.5" id="newZ_quyChuan" value="0" style="width:100%; padding:6px 8px; border:1px solid #cbd5e1; border-radius:6px; background:#fff;" />
-            </div>
-            <div id="newZ_v567HkWrap" style="display:none; grid-column: span 3; grid-template-columns: repeat(3, 1fr); gap:8px;">
-              <div>
-                <label style="font-size:11px; color:#475569; display:block;">Học kỳ 1 (Cột M)</label>
-                <input type="number" step="0.5" id="newZ_hocKy1" value="0" style="width:100%; padding:6px 8px; border:1px solid #cbd5e1; border-radius:6px; background:#fff;" />
-              </div>
-              <div>
-                <label style="font-size:11px; color:#475569; display:block;">Học kỳ 2 (Cột N)</label>
-                <input type="number" step="0.5" id="newZ_hocKy2" value="0" style="width:100%; padding:6px 8px; border:1px solid #cbd5e1; border-radius:6px; background:#fff;" />
-              </div>
-              <div>
-                <label style="font-size:11px; color:#475569; display:block;">Học kỳ Hè (Cột O)</label>
-                <input type="number" step="0.5" id="newZ_hocKyHe" value="0" style="width:100%; padding:6px 8px; border:1px solid #cbd5e1; border-radius:6px; background:#fff;" />
-              </div>
-            </div>
+    let zoneSpecificInputs = "";
+
+    if (zoneKey === "v1") {
+      zoneSpecificInputs = `
+        <input type="hidden" id="newZ_heSoLop" value="1" />
+        <div style="display:grid; grid-template-columns: repeat(3, 1fr); gap:8px; grid-column: 1 / -1;">
+          <div>
+            <label style="font-size:11px; color:#475569; display:block; margin-bottom:2px;">Số sinh viên</label>
+            <input type="number" step="1" id="newZ_soSV" value="0" style="width:100%; padding:6px 8px; border:1px solid #cbd5e1; border-radius:6px; background:#fff;" />
           </div>
-          <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:10px;">
-            <button type="button" onclick="window.DetailsModule.toggleInlineAddForm(false)" style="padding:6px 12px; border:1px solid #cbd5e1; background:#fff; border-radius:6px; cursor:pointer;">Hủy</button>
-            <button type="button" class="btn-primary" onclick="window.DetailsModule.confirmInlineAddItem()" style="padding:6px 14px;">✅ Thêm vào danh sách</button>
+          <div>
+            <label style="font-size:11px; color:#475569; display:block; margin-bottom:2px;">Hệ số môn</label>
+            <input type="number" step="0.05" id="newZ_heSoMon" value="1" style="width:100%; padding:6px 8px; border:1px solid #cbd5e1; border-radius:6px; background:#fff;" />
+          </div>
+          <div>
+            <label style="font-size:11px; color:#475569; display:block; margin-bottom:2px;">Số giờ giảng dạy</label>
+            <input type="number" step="0.5" id="newZ_soGio" value="0" style="width:100%; padding:6px 8px; border:1px solid #cbd5e1; border-radius:6px; background:#fff;" />
+          </div>
+        </div>
+      `;
+    } else if (zoneKey === "v2") {
+      zoneSpecificInputs = `
+        <div style="display:grid; grid-template-columns: repeat(3, 1fr); gap:8px; grid-column: 1 / -1;">
+          <div>
+            <label style="font-size:11px; color:#475569; display:block; margin-bottom:2px;">Đơn vị tính</label>
+            <select id="newZ_donViTinh" style="width:100%; padding:6px 8px; border:1px solid #cbd5e1; border-radius:6px; background:#fff;">
+              <option value="Giờ">Giờ</option>
+              <option value="Bài">Bài</option>
+            </select>
+          </div>
+          <div>
+            <label style="font-size:11px; color:#475569; display:block; margin-bottom:2px;">Hệ số</label>
+            <input type="number" step="0.05" id="newZ_heSo" value="1" style="width:100%; padding:6px 8px; border:1px solid #cbd5e1; border-radius:6px; background:#fff;" />
+          </div>
+          <div>
+            <label style="font-size:11px; color:#475569; display:block; margin-bottom:2px;">Số lượng</label>
+            <input type="number" step="0.5" id="newZ_soLuong" value="0" style="width:100%; padding:6px 8px; border:1px solid #cbd5e1; border-radius:6px; background:#fff;" />
+          </div>
+        </div>
+      `;
+    } else if (zoneKey === "v3") {
+      zoneSpecificInputs = `
+        <div style="display:grid; grid-template-columns: repeat(2, 1fr); gap:8px; grid-column: 1 / -1;">
+          <div>
+            <label style="font-size:11px; color:#475569; display:block; margin-bottom:2px;">Số lượng</label>
+            <input type="number" step="1" id="newZ_soLuong" value="0" style="width:100%; padding:6px 8px; border:1px solid #cbd5e1; border-radius:6px; background:#fff;" />
+          </div>
+          <div>
+            <label style="font-size:11px; color:#475569; display:block; margin-bottom:2px;">Hệ số</label>
+            <input type="number" step="0.01" id="newZ_heSo" value="0.04" style="width:100%; padding:6px 8px; border:1px solid #cbd5e1; border-radius:6px; background:#fff;" />
+          </div>
+        </div>
+      `;
+    } else {
+      zoneSpecificInputs = `
+        <div style="display:grid; grid-template-columns: repeat(2, 1fr); gap:8px; grid-column: 1 / -1;">
+          <div>
+            <label style="font-size:11px; color:#475569; display:block; margin-bottom:2px;">Số đề</label>
+            <input type="number" step="1" id="newZ_soLuong" value="1" style="width:100%; padding:6px 8px; border:1px solid #cbd5e1; border-radius:6px; background:#fff;" />
+          </div>
+          <div>
+            <label style="font-size:11px; color:#475569; display:block; margin-bottom:2px;">Hệ số</label>
+            <input type="number" step="0.05" id="newZ_heSo" value="0.8" style="width:100%; padding:6px 8px; border:1px solid #cbd5e1; border-radius:6px; background:#fff;" />
           </div>
         </div>
       `;
     }
 
-    // Form thêm dòng mới cho Vùng 2, 3, 4 đúng theo tên trường của từng vùng
-    const extraFieldsHtml = zoneKey === "v2"
-      ? `
-        <div>
-          <label style="font-size:11px; color:#475569; display:block;">Số tín chỉ</label>
-          <input type="number" id="newZ_soTinChi" value="0" style="width:100%; padding:6px 8px; border:1px solid #cbd5e1; border-radius:6px; background:#fff;" />
-        </div>
-        <div>
-          <label style="font-size:11px; color:#475569; display:block;">Đơn vị tính giờ HD</label>
-          <input type="text" id="newZ_donViTinh" value="SV" style="width:100%; padding:6px 8px; border:1px solid #cbd5e1; border-radius:6px; background:#fff;" />
-        </div>
-        <div>
-          <label style="font-size:11px; color:#475569; display:block;">Số lượng HD</label>
-          <input type="number" id="newZ_soLuong" value="0" style="width:100%; padding:6px 8px; border:1px solid #cbd5e1; border-radius:6px; background:#fff;" />
-        </div>
-        <div>
-          <label style="font-size:11px; color:#475569; display:block;">Hệ số</label>
-          <input type="number" step="0.05" id="newZ_heSo" value="1" style="width:100%; padding:6px 8px; border:1px solid #cbd5e1; border-radius:6px; background:#fff;" />
-        </div>`
-      : zoneKey === "v3"
-      ? `
-        <div>
-          <label style="font-size:11px; color:#475569; display:block;">Lần thi</label>
-          <input type="text" id="newZ_lanThi" value="1" style="width:100%; padding:6px 8px; border:1px solid #cbd5e1; border-radius:6px; background:#fff;" />
-        </div>
-        <div>
-          <label style="font-size:11px; color:#475569; display:block;">Đơn vị tính</label>
-          <input type="text" id="newZ_donViTinh" value="Bài" style="width:100%; padding:6px 8px; border:1px solid #cbd5e1; border-radius:6px; background:#fff;" />
-        </div>
-        <div>
-          <label style="font-size:11px; color:#475569; display:block;">Số bài chấm</label>
-          <input type="number" id="newZ_soLuong" value="0" style="width:100%; padding:6px 8px; border:1px solid #cbd5e1; border-radius:6px; background:#fff;" />
-        </div>
-        <div>
-          <label style="font-size:11px; color:#475569; display:block;">Hệ số</label>
-          <input type="number" step="0.01" id="newZ_heSo" value="0.04" style="width:100%; padding:6px 8px; border:1px solid #cbd5e1; border-radius:6px; background:#fff;" />
-        </div>`
-      : `
-        <div>
-          <label style="font-size:11px; color:#475569; display:block;">Lần thi</label>
-          <input type="text" id="newZ_lanThi" value="1" style="width:100%; padding:6px 8px; border:1px solid #cbd5e1; border-radius:6px; background:#fff;" />
-        </div>
-        <div>
-          <label style="font-size:11px; color:#475569; display:block;">Đơn vị tính</label>
-          <input type="text" id="newZ_donViTinh" value="Đề" style="width:100%; padding:6px 8px; border:1px solid #cbd5e1; border-radius:6px; background:#fff;" />
-        </div>
-        <div>
-          <label style="font-size:11px; color:#475569; display:block;">Số đề</label>
-          <input type="number" id="newZ_soLuong" value="0" style="width:100%; padding:6px 8px; border:1px solid #cbd5e1; border-radius:6px; background:#fff;" />
-        </div>
-        <div>
-          <label style="font-size:11px; color:#475569; display:block;">Hệ số</label>
-          <input type="number" step="0.05" id="newZ_heSo" value="0.8" style="width:100%; padding:6px 8px; border:1px solid #cbd5e1; border-radius:6px; background:#fff;" />
-        </div>`;
+    const formHeading = zoneKey === "v1" ? "➕ Thêm lớp mới (Vùng 1)" : "➕ Nhập thông tin dòng mới";
 
     return `
       <div id="inlineZoneAddBox" style="display:none; border:1.5px solid #3b82f6; background:#eff6ff; border-radius:10px; padding:12px 14px; margin-bottom:14px;">
-        <div style="font-weight:700; color:#1d4ed8; font-size:13.5px; margin-bottom:8px;">➕ Nhập thông tin dòng mới</div>
-        <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap:8px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+          <span style="font-weight:700; color:#1d4ed8; font-size:13.5px;">${formHeading}</span>
+          <span id="newZ_tkbStatus" style="font-size:11px; color:#475569;"></span>
+        </div>
+
+        <div style="display:grid; grid-template-columns: repeat(2, 1fr); gap:8px;">
           <div>
-            <label style="font-size:11px; color:#475569; display:block;">Mã chữ</label>
-            <input type="text" id="newZ_maChu" placeholder="VD: BIO" style="width:100%; padding:6px 8px; border:1px solid #cbd5e1; border-radius:6px; background:#fff;" />
+            <label style="font-size:11px; color:#475569; display:block; margin-bottom:2px;">Mã chữ</label>
+            <input type="text" id="newZ_maChu" placeholder="VD: BIO" oninput="window.DetailsModule.onNewZoneMaChuInput()" style="width:100%; padding:6px 8px; border:1px solid #cbd5e1; border-radius:6px; background:#fff; text-transform:uppercase;" />
           </div>
           <div>
-            <label style="font-size:11px; color:#475569; display:block;">Mã số</label>
-            <input type="text" id="newZ_maSo" placeholder="VD: 101" style="width:100%; padding:6px 8px; border:1px solid #cbd5e1; border-radius:6px; background:#fff;" />
+            <label style="font-size:11px; color:#475569; display:block; margin-bottom:2px;">Mã số</label>
+            <select id="newZ_maSo" onchange="window.DetailsModule.onNewZoneMaSoChange()" style="width:100%; padding:6px 8px; border:1px solid #cbd5e1; border-radius:6px; background:#fff;">
+              <option value="">-- Nhập Mã chữ trước --</option>
+            </select>
           </div>
-          <div style="grid-column: span 2;">
-            <label style="font-size:11px; color:#475569; display:block;">Tên học phần</label>
-            <input type="text" id="newZ_tenMon" placeholder="Tên học phần..." style="width:100%; padding:6px 8px; border:1px solid #cbd5e1; border-radius:6px; background:#fff;" />
+
+          <div style="grid-column: 1 / -1;">
+            <label style="font-size:11px; color:#475569; display:block; margin-bottom:2px;">Tên học phần</label>
+            <input type="text" id="newZ_tenMon" placeholder="Tự động điền khi chọn Mã chữ & Mã số..." style="width:100%; padding:6px 8px; border:1px solid #cbd5e1; border-radius:6px; background:#fff;" />
+          </div>
+
+          <div>
+            <label style="font-size:11px; color:#475569; display:block; margin-bottom:2px;">Loại lớp</label>
+            <select id="newZ_loaiLop" onchange="window.DetailsModule.onNewZoneLoaiLopChange()" style="width:100%; padding:6px 8px; border:1px solid #cbd5e1; border-radius:6px; background:#fff;">
+              <option value="">-- Chọn Loại lớp --</option>
+            </select>
           </div>
           <div>
-            <label style="font-size:11px; color:#475569; display:block;">Khối lớp</label>
-            <input type="text" id="newZ_khoiLop" placeholder="VD: A, O" style="width:100%; padding:6px 8px; border:1px solid #cbd5e1; border-radius:6px; background:#fff;" />
+            <label style="font-size:11px; color:#475569; display:block; margin-bottom:2px;">Khối lớp (Mã hiệu)</label>
+            <select id="newZ_khoiLop" onchange="window.DetailsModule.onNewZoneKhoiLopChange()" style="width:100%; padding:6px 8px; border:1px solid #cbd5e1; border-radius:6px; background:#fff;">
+              <option value="">-- Chọn Khối lớp --</option>
+            </select>
           </div>
+
           <div>
-            <label style="font-size:11px; color:#475569; display:block;">Loại lớp</label>
-            <input type="text" id="newZ_loaiLop" placeholder="VD: LEC, LAB" style="width:100%; padding:6px 8px; border:1px solid #cbd5e1; border-radius:6px; background:#fff;" />
-          </div>
-          <div>
-            <label style="font-size:11px; color:#475569; display:block;">Học kỳ</label>
+            <label style="font-size:11px; color:#475569; display:block; margin-bottom:2px;">Học kỳ</label>
             <input type="text" id="newZ_hocKy" value="1" style="width:100%; padding:6px 8px; border:1px solid #cbd5e1; border-radius:6px; background:#fff;" />
           </div>
-          ${extraFieldsHtml}
+          <div>
+            <label style="font-size:11px; color:#475569; display:block; margin-bottom:2px;">Số tín chỉ</label>
+            <input type="number" id="newZ_soTinChi" value="0" style="width:100%; padding:6px 8px; border:1px solid #cbd5e1; border-radius:6px; background:#fff;" />
+          </div>
+
+          ${zoneSpecificInputs}
         </div>
+
         <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:10px;">
           <button type="button" onclick="window.DetailsModule.toggleInlineAddForm(false)" style="padding:6px 12px; border:1px solid #cbd5e1; background:#fff; border-radius:6px; cursor:pointer;">Hủy</button>
           <button type="button" class="btn-primary" onclick="window.DetailsModule.confirmInlineAddItem()" style="padding:6px 14px;">✅ Thêm vào danh sách</button>
@@ -519,14 +602,169 @@ window.DetailsModule = {
     `;
   },
 
-  onChangeAddV58Type() {
-    const type = document.getElementById("newZ_loaiV58")?.value || "v8";
-    const v8Wrap = document.getElementById("newZ_v8QcWrap");
-    const v567Wrap = document.getElementById("newZ_v567HkWrap");
-    if (v8Wrap) v8Wrap.style.display = type === "v8" ? "block" : "none";
-    if (v567Wrap) v567Wrap.style.display = type === "v567" ? "grid" : "none";
+  async toggleInlineAddForm(show) {
+    const box = document.getElementById("inlineZoneAddBox");
+    if (!box) return;
+    box.style.display = show ? "block" : "none";
+
+    if (show) {
+      const statusEl = document.getElementById("newZ_tkbStatus");
+      if (this.catalogList.length === 0) {
+        if (statusEl) statusEl.textContent = "⏳ Đang tải danh mục TKB...";
+        await this.ensureCatalogLoaded();
+      }
+      if (statusEl) {
+        statusEl.textContent = this.catalogList.length > 0
+          ? `✅ Đã nạp ${this.catalogList.length} dòng TKB`
+          : "";
+      }
+      const maChuEl = document.getElementById("newZ_maChu");
+      if (maChuEl && maChuEl.value.trim()) {
+        this.onNewZoneMaChuInput();
+      }
+    }
   },
 
+  // Bước 1: Nhập Mã chữ -> Cập nhật dropdown Mã số từ sheet TKB
+  onNewZoneMaChuInput() {
+    const maChuVal = (document.getElementById("newZ_maChu")?.value || "").trim().toUpperCase();
+    const maSoSel = document.getElementById("newZ_maSo");
+    const loaiLopSel = document.getElementById("newZ_loaiLop");
+    const khoiLopSel = document.getElementById("newZ_khoiLop");
+    const tenMonEl = document.getElementById("newZ_tenMon");
+
+    if (!maSoSel) return;
+
+    if (!maChuVal) {
+      maSoSel.innerHTML = `<option value="">-- Nhập Mã chữ trước --</option>`;
+      if (loaiLopSel) loaiLopSel.innerHTML = `<option value="">-- Chọn Loại lớp --</option>`;
+      if (khoiLopSel) khoiLopSel.innerHTML = `<option value="">-- Chọn Khối lớp --</option>`;
+      if (tenMonEl) tenMonEl.value = "";
+      return;
+    }
+
+    const matchedRows = this.catalogList.filter(r => String(r.maChu || "").trim().toUpperCase() === maChuVal);
+    const uniqueMaSo = [...new Set(matchedRows.map(r => String(r.maSo || "").trim()).filter(Boolean))].sort();
+
+    if (uniqueMaSo.length === 0) {
+      maSoSel.innerHTML = `<option value="">-- Không tìm thấy Mã số trong TKB --</option>`;
+      if (loaiLopSel) loaiLopSel.innerHTML = `<option value="">-- Chọn Loại lớp --</option>`;
+      if (khoiLopSel) khoiLopSel.innerHTML = `<option value="">-- Chọn Khối lớp --</option>`;
+      return;
+    }
+
+    maSoSel.innerHTML = `<option value="">-- Chọn Mã số (${uniqueMaSo.length}) --</option>` +
+      uniqueMaSo.map(ms => `<option value="${this.escapeHtml(ms)}">${this.escapeHtml(ms)}</option>`).join("");
+
+    if (uniqueMaSo.length === 1) {
+      maSoSel.value = uniqueMaSo[0];
+      this.onNewZoneMaSoChange();
+    }
+  },
+
+  // Bước 2: Chọn Mã số -> Tự điền Tên học phần, Số TC & cập nhật dropdown Loại lớp
+  onNewZoneMaSoChange() {
+    const maChuVal = (document.getElementById("newZ_maChu")?.value || "").trim().toUpperCase();
+    const maSoVal = (document.getElementById("newZ_maSo")?.value || "").trim().toUpperCase();
+    const tenMonEl = document.getElementById("newZ_tenMon");
+    const soTcEl = document.getElementById("newZ_soTinChi");
+    const loaiLopSel = document.getElementById("newZ_loaiLop");
+    const khoiLopSel = document.getElementById("newZ_khoiLop");
+
+    if (!maChuVal || !maSoVal) return;
+
+    const matchedRows = this.catalogList.filter(r =>
+      String(r.maChu || "").trim().toUpperCase() === maChuVal &&
+      String(r.maSo || "").trim().toUpperCase() === maSoVal
+    );
+
+    if (matchedRows.length > 0) {
+      const first = matchedRows[0];
+      if (tenMonEl) tenMonEl.value = first.tenMon || "";
+      if (soTcEl && (first.soTC !== undefined || first.soTinChi !== undefined)) {
+        soTcEl.value = Number(first.soTC ?? first.soTinChi ?? 0);
+      }
+    }
+
+    const uniqueLoaiLop = [...new Set(matchedRows.map(r => String(r.loaiLop || "").trim()).filter(Boolean))];
+    if (loaiLopSel) {
+      loaiLopSel.innerHTML = `<option value="">-- Chọn Loại lớp (${uniqueLoaiLop.length}) --</option>` +
+        uniqueLoaiLop.map(ll => `<option value="${this.escapeHtml(ll)}">${this.escapeHtml(ll)}</option>`).join("");
+      if (uniqueLoaiLop.length === 1) {
+        loaiLopSel.value = uniqueLoaiLop[0];
+      }
+    }
+
+    if (khoiLopSel) khoiLopSel.innerHTML = `<option value="">-- Chọn Khối lớp --</option>`;
+    this.onNewZoneLoaiLopChange();
+  },
+
+  // Bước 3: Chọn Loại lớp -> Cập nhật dropdown Khối lớp (Mã hiệu) hiện có của học phần & loại lớp đó
+  onNewZoneLoaiLopChange() {
+    const maChuVal = (document.getElementById("newZ_maChu")?.value || "").trim().toUpperCase();
+    const maSoVal = (document.getElementById("newZ_maSo")?.value || "").trim().toUpperCase();
+    const loaiLopVal = (document.getElementById("newZ_loaiLop")?.value || "").trim().toUpperCase();
+    const khoiLopSel = document.getElementById("newZ_khoiLop");
+
+    if (!khoiLopSel || !maChuVal || !maSoVal) return;
+
+    const matchedRows = this.catalogList.filter(r => {
+      const okMon = String(r.maChu || "").trim().toUpperCase() === maChuVal &&
+                    String(r.maSo || "").trim().toUpperCase() === maSoVal;
+      const okLoai = !loaiLopVal || String(r.loaiLop || "").trim().toUpperCase() === loaiLopVal;
+      return okMon && okLoai;
+    });
+
+    const uniqueKhoi = [...new Set(matchedRows.map(r => String(r.khoiLop || "").trim()).filter(Boolean))];
+    khoiLopSel.innerHTML = `<option value="">-- Chọn Khối lớp (${uniqueKhoi.length}) --</option>` +
+      uniqueKhoi.map(kl => `<option value="${this.escapeHtml(kl)}">${this.escapeHtml(kl)}</option>`).join("");
+
+    if (uniqueKhoi.length === 1) {
+      khoiLopSel.value = uniqueKhoi[0];
+      this.onNewZoneKhoiLopChange();
+    }
+  },
+
+  // Bước 4: Chọn Khối lớp -> Tự cập nhật Học kỳ & gợi ý thông số Vùng 1 (nếu đang ở Vùng 1)
+  onNewZoneKhoiLopChange() {
+    const maChuVal = (document.getElementById("newZ_maChu")?.value || "").trim().toUpperCase();
+    const maSoVal = (document.getElementById("newZ_maSo")?.value || "").trim().toUpperCase();
+    const loaiLopVal = (document.getElementById("newZ_loaiLop")?.value || "").trim().toUpperCase();
+    const khoiLopVal = (document.getElementById("newZ_khoiLop")?.value || "").trim().toUpperCase();
+    const hocKyEl = document.getElementById("newZ_hocKy");
+
+    if (!khoiLopVal) return;
+
+    const hit = this.catalogList.find(r =>
+      String(r.maChu || "").trim().toUpperCase() === maChuVal &&
+      String(r.maSo || "").trim().toUpperCase() === maSoVal &&
+      (!loaiLopVal || String(r.loaiLop || "").trim().toUpperCase() === loaiLopVal) &&
+      String(r.khoiLop || "").trim().toUpperCase() === khoiLopVal
+    );
+
+    if (!hit) return;
+
+    if (hocKyEl && hit.hocKy) {
+      hocKyEl.value = String(hit.hocKy).trim();
+    }
+
+    // Nếu đang thêm ở Vùng 1 thì tự động gợi ý Số SV, Hệ số môn, Số giờ từ dòng TKB khớp
+    if (this.currentZone === "v1") {
+      const soSvEl = document.getElementById("newZ_soSV");
+      const hsMonEl = document.getElementById("newZ_heSoMon");
+      const hsLopEl = document.getElementById("newZ_heSoLop");
+      const soGioEl = document.getElementById("newZ_soGio");
+
+      if (soSvEl && hit.soSV !== undefined) soSvEl.value = Number(hit.soSV || 0);
+      if (hsMonEl) hsMonEl.value = Number(hit.heSoMon || hit.heSo || 1);
+      if (hsLopEl) hsLopEl.value = Number(hit.heSoLop || 1);
+      if (soGioEl && hit.soGio !== undefined) soGioEl.value = Number(hit.soGio || 0);
+    }
+  },
+
+  // ==========================================================================
+  // RENDER NỘI DUNG TỪNG VÙNG
+  // ==========================================================================
   renderCurrentZone() {
     const bodyEl = document.getElementById("modalZonesBody");
     if (!bodyEl) return;
@@ -536,7 +774,8 @@ window.DetailsModule = {
       v2: "Danh sách Vùng 2: Hướng dẫn / Đồ án",
       v3: "Danh sách Vùng 3: Chấm bài",
       v4: "Danh sách Vùng 4: Đề thi",
-      v58: "Danh sách Vùng 5–8: Coi thi, Sinh hoạt, CVHT & NCKH"
+      v5: "Vùng 5: Coi thi, Sinh hoạt chuyên môn & Cố vấn học tập",
+      v6: "Vùng 6: Hoạt động khoa học (Mục 8 - Cột N)"
     };
 
     const items = this.zonesData[this.currentZone] || [];
@@ -545,24 +784,21 @@ window.DetailsModule = {
     this.updateZoneTabBadges();
     this.updateHeaderSummary();
 
+    // Form thêm mới dùng chung cấu trúc cho Vùng 1, 2, 3, 4; Vùng 5, 6 không có nút thêm
     let actionBtnHtml = "";
-    if (!this.isLocked) {
-      if (this.currentZone === "v1") {
-        actionBtnHtml = `<button type="button" class="btn-primary" style="padding:7px 14px; font-size:13px;" onclick="window.DetailsModule.openAddPopup()">
-          ➕ Thêm lớp từ TKB
-        </button>`;
-      } else {
-        actionBtnHtml = `<button type="button" class="btn-primary" style="padding:7px 14px; font-size:13px;" onclick="window.DetailsModule.toggleInlineAddForm(true)">
-          ➕ Thêm dòng mới
-        </button>`;
-      }
+    if (!this.isLocked && ["v1", "v2", "v3", "v4"].includes(this.currentZone)) {
+      const btnLabel = this.currentZone === "v1" ? "➕ Thêm lớp mới" : "➕ Thêm dòng mới";
+      actionBtnHtml = `<button type="button" class="btn-primary" style="padding:7px 14px; font-size:13px;" onclick="window.DetailsModule.toggleInlineAddForm(true)">
+        ${btnLabel}
+      </button>`;
     }
 
+    const countSuffix = ["v5", "v6"].includes(this.currentZone) ? "" : ` (${items.length} dòng)`;
     const headerBar = `
       <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:14px; padding-bottom:10px; border-bottom:1px solid #e2e8f0;">
         <div>
           <div style="font-weight:700; font-size:15px; color:#1e293b;">
-            ${zoneTitles[this.currentZone] || "Danh sách mục"} (${items.length} dòng)
+            ${zoneTitles[this.currentZone] || "Danh sách mục"}${countSuffix}
           </div>
           <div style="font-size:12.5px; color:#0f766e; font-weight:600; margin-top:2px;">
             Tổng quy chuẩn vùng này: ${zoneTotal.toFixed(2)} giờ
@@ -572,6 +808,18 @@ window.DetailsModule = {
       </div>
       ${this.renderInlineAddFormHtml(this.currentZone)}
     `;
+
+    if (this.currentZone === "v5") {
+      bodyEl.innerHTML = headerBar + this.renderZone5Cards(items);
+      this.bindCardInputEvents(bodyEl);
+      return;
+    }
+
+    if (this.currentZone === "v6") {
+      bodyEl.innerHTML = headerBar + this.renderZone6Cards(items);
+      this.bindCardInputEvents(bodyEl);
+      return;
+    }
 
     if (items.length === 0) {
       bodyEl.innerHTML = headerBar + `
@@ -583,32 +831,95 @@ window.DetailsModule = {
     }
 
     const disabledAttr = this.isLocked ? "disabled" : "";
-    const showClassMetaSubline = ["v1", "v2", "v3", "v4"].includes(this.currentZone);
 
     const cardsHtml = items.map((c, idx) => {
       const quyChuan = this.calcRowQuyChuan(c, this.currentZone);
       const titleCode = `${this.escapeHtml(c.maChu || "")}${this.escapeHtml(c.maSo || "")}`;
-      const titleName = this.escapeHtml(c.tenMon || c.tenHocPhan || c.noiDung || "(Chưa có tên nội dung/học phần)");
+      const titleName = this.escapeHtml(c.tenMon || c.tenHocPhan || "(Chưa có tên học phần)");
 
-      const metaSubHtml = showClassMetaSubline
-        ? `<div style="font-size:12px; color:#475569; margin-top:3px;">
-             Khối lớp: <b>${this.escapeHtml(c.khoiLop || "—")}</b> &nbsp;|&nbsp;
-             Loại lớp: <b>${this.escapeHtml(c.loaiLop || "—")}</b> &nbsp;|&nbsp;
-             Học kỳ: <b>${this.escapeHtml(c.hocKy || "—")}</b>
-           </div>`
-        : "";
+      const metaSubHtml = `
+        <div style="font-size:12px; color:#475569; margin-top:3px;">
+          Khối lớp: <b>${this.escapeHtml(c.khoiLop || "—")}</b> &nbsp;|&nbsp;
+          Loại lớp: <b>${this.escapeHtml(c.loaiLop || "—")}</b> &nbsp;|&nbsp;
+          Học kỳ: <b>${this.escapeHtml(c.hocKy || "—")}</b>
+        </div>
+      `;
 
-      const fields = this.getZoneEditableFields(this.currentZone, c);
-      const fieldsHtml = fields.map(f => {
-        const stepAttr = f.type === "number" ? `step="${f.step || "1"}"` : "";
-        const valAttr = f.type === "number" ? Number(f.val || 0) : this.escapeHtml(f.val || "");
-        return `
-          <div>
-            <label style="font-size:11px; color:#64748b; display:block; margin-bottom:2px;">${f.label}</label>
-            <input type="${f.type}" ${stepAttr} class="cls-field" data-field="${f.key}" data-type="${f.type}" value="${valAttr}" ${disabledAttr} style="width:100%; padding:6px 8px; border:1px solid #cbd5e1; border-radius:6px;" />
+      let rowInputsHtml = "";
+
+      if (this.currentZone === "v1") {
+        rowInputsHtml = `
+          <div style="display:grid; grid-template-columns: repeat(3, 1fr); gap:8px;">
+            <div>
+              <label style="font-size:11px; color:#64748b; display:block; margin-bottom:2px;">Số sinh viên</label>
+              <input type="number" class="cls-field" data-field="soSV" data-type="number" value="${Number(c.soSV || 0)}" ${disabledAttr} style="width:100%; padding:6px 8px; border:1px solid #cbd5e1; border-radius:6px;" />
+            </div>
+            <div>
+              <label style="font-size:11px; color:#64748b; display:block; margin-bottom:2px;">Hệ số môn</label>
+              <input type="number" step="0.05" class="cls-field" data-field="heSoMon" data-type="number" value="${Number(c.heSoMon || 1)}" ${disabledAttr} style="width:100%; padding:6px 8px; border:1px solid #cbd5e1; border-radius:6px;" />
+            </div>
+            <div>
+              <label style="font-size:11px; color:#64748b; display:block; margin-bottom:2px;">Số giờ giảng dạy</label>
+              <input type="number" step="0.5" class="cls-field" data-field="soGio" data-type="number" value="${Number(c.soGio || 0)}" ${disabledAttr} style="width:100%; padding:6px 8px; border:1px solid #cbd5e1; border-radius:6px;" />
+            </div>
           </div>
         `;
-      }).join("");
+      } else if (this.currentZone === "v2") {
+        const dvtVal = /bài|bai/i.test(String(c.donViTinh || "")) ? "Bài" : "Giờ";
+        rowInputsHtml = `
+          <div style="display:grid; grid-template-columns: repeat(3, 1fr); gap:8px;">
+            <div>
+              <label style="font-size:11px; color:#64748b; display:block; margin-bottom:2px;">Đơn vị tính</label>
+              <select class="cls-field" data-field="donViTinh" data-type="text" ${disabledAttr} style="width:100%; padding:6px 8px; border:1px solid #cbd5e1; border-radius:6px; background:#fff;">
+                <option value="Giờ" ${dvtVal === "Giờ" ? "selected" : ""}>Giờ</option>
+                <option value="Bài" ${dvtVal === "Bài" ? "selected" : ""}>Bài</option>
+              </select>
+            </div>
+            <div>
+              <label style="font-size:11px; color:#64748b; display:block; margin-bottom:2px;">Hệ số</label>
+              <input type="number" step="0.05" class="cls-field" data-field="heSo" data-type="number" value="${Number(c.heSo || 1)}" ${disabledAttr} style="width:100%; padding:6px 8px; border:1px solid #cbd5e1; border-radius:6px;" />
+            </div>
+            <div>
+              <label style="font-size:11px; color:#64748b; display:block; margin-bottom:2px;">Số lượng</label>
+              <input type="number" step="0.5" class="cls-field" data-field="soLuong" data-type="number" value="${Number(c.soLuong || 0)}" ${disabledAttr} style="width:100%; padding:6px 8px; border:1px solid #cbd5e1; border-radius:6px;" />
+            </div>
+          </div>
+        `;
+      } else if (this.currentZone === "v3") {
+        rowInputsHtml = `
+          <div style="display:grid; grid-template-columns: repeat(2, 1fr); gap:8px;">
+            <div>
+              <label style="font-size:11px; color:#64748b; display:block; margin-bottom:2px;">Số lượng</label>
+              <input type="number" step="1" class="cls-field" data-field="soLuong" data-type="number" value="${Number(c.soLuong || 0)}" ${disabledAttr} style="width:100%; padding:6px 8px; border:1px solid #cbd5e1; border-radius:6px;" />
+            </div>
+            <div>
+              <label style="font-size:11px; color:#64748b; display:block; margin-bottom:2px;">Hệ số</label>
+              <input type="number" step="0.01" class="cls-field" data-field="heSo" data-type="number" value="${Number(c.heSo || 0.04)}" ${disabledAttr} style="width:100%; padding:6px 8px; border:1px solid #cbd5e1; border-radius:6px;" />
+            </div>
+          </div>
+        `;
+      } else if (this.currentZone === "v4") {
+        rowInputsHtml = `
+          <div style="display:grid; grid-template-columns: repeat(2, 1fr); gap:8px;">
+            <div>
+              <label style="font-size:11px; color:#64748b; display:block; margin-bottom:2px;">Số đề</label>
+              <input type="number" step="1" class="cls-field" data-field="soDe" data-type="number" value="${Number(c.soDe || 0)}" ${disabledAttr} style="width:100%; padding:6px 8px; border:1px solid #cbd5e1; border-radius:6px;" />
+            </div>
+            <div>
+              <label style="font-size:11px; color:#64748b; display:block; margin-bottom:2px;">Hệ số</label>
+              <input type="number" step="0.05" class="cls-field" data-field="heSo" data-type="number" value="${Number(c.heSo || 0.8)}" ${disabledAttr} style="width:100%; padding:6px 8px; border:1px solid #cbd5e1; border-radius:6px;" />
+            </div>
+          </div>
+        `;
+      }
+
+      const deleteBtnHtml = this.isLocked ? "" : `
+        <div style="margin-top:8px;">
+          <button type="button" onclick="window.DetailsModule.removeItem(${idx})" style="width:100%; padding:6px 10px; background:#fee2e2; color:#dc2626; border:1px solid #fecaca; border-radius:6px; cursor:pointer; font-weight:600;">
+            🗑️ Xóa
+          </button>
+        </div>
+      `;
 
       return `
         <div class="class-item-card" data-idx="${idx}" style="border:1px solid #cbd5e1; border-radius:10px; padding:12px 14px; margin-bottom:10px; background:#ffffff; box-shadow:0 1px 2px rgba(0,0,0,0.04);">
@@ -623,25 +934,93 @@ window.DetailsModule = {
               Quy chuẩn: <span class="row-qc-val">${quyChuan.toFixed(2)}</span> giờ
             </span>
           </div>
-
-          <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap:8px; align-items:end;">
-            ${fieldsHtml}
-            <div>
-              ${this.isLocked ? "" : `
-                <button type="button" onclick="window.DetailsModule.removeItem(${idx})" style="width:100%; padding:6px 10px; background:#fee2e2; color:#dc2626; border:1px solid #fecaca; border-radius:6px; cursor:pointer; font-weight:600;">
-                  🗑️ Xóa
-                </button>
-              `}
-            </div>
-          </div>
+          ${rowInputsHtml}
+          ${deleteBtnHtml}
         </div>
       `;
     }).join("");
 
     bodyEl.innerHTML = headerBar + cardsHtml;
+    this.bindCardInputEvents(bodyEl);
+  },
 
-    bodyEl.querySelectorAll(".cls-field").forEach(input => {
-      input.addEventListener("input", (e) => {
+  renderZone5Cards(items) {
+    const disabledAttr = this.isLocked ? "disabled" : "";
+    return items.map((c, idx) => {
+      const quyChuan = this.calcRowQuyChuan(c, "v5");
+      const cols = c.hasSummer ? 3 : 2;
+      const summerInput = c.hasSummer ? `
+        <div>
+          <label style="font-size:11px; color:#64748b; display:block; margin-bottom:2px;">Học kỳ Hè (Cột O)</label>
+          <input type="number" step="0.5" class="cls-field" data-field="hocKyHe" data-type="number" value="${Number(c.hocKyHe || 0)}" ${disabledAttr} style="width:100%; padding:6px 8px; border:1px solid #cbd5e1; border-radius:6px;" />
+        </div>
+      ` : "";
+
+      return `
+        <div class="class-item-card" data-idx="${idx}" style="border:1px solid #cbd5e1; border-radius:10px; padding:12px 14px; margin-bottom:10px; background:#ffffff; box-shadow:0 1px 2px rgba(0,0,0,0.04);">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:10px; border-bottom:1px dashed #e2e8f0; padding-bottom:8px;">
+            <div style="font-weight:700; color:#1a73e8; font-size:14px;">
+              ${this.escapeHtml(c.tenMon)}
+            </div>
+            <span style="font-weight:700; color:#0f766e; background:#f0fdfa; border:1px solid #99f6e4; padding:3px 10px; border-radius:6px; font-size:12.5px; white-space:nowrap;">
+              Quy chuẩn: <span class="row-qc-val">${quyChuan.toFixed(2)}</span> giờ
+            </span>
+          </div>
+
+          <div style="display:grid; grid-template-columns: repeat(${cols}, 1fr); gap:8px;">
+            <div>
+              <label style="font-size:11px; color:#64748b; display:block; margin-bottom:2px;">Học kỳ 1 (Cột M)</label>
+              <input type="number" step="0.5" class="cls-field" data-field="hocKy1" data-type="number" value="${Number(c.hocKy1 || 0)}" ${disabledAttr} style="width:100%; padding:6px 8px; border:1px solid #cbd5e1; border-radius:6px;" />
+            </div>
+            <div>
+              <label style="font-size:11px; color:#64748b; display:block; margin-bottom:2px;">Học kỳ 2 (Cột N)</label>
+              <input type="number" step="0.5" class="cls-field" data-field="hocKy2" data-type="number" value="${Number(c.hocKy2 || 0)}" ${disabledAttr} style="width:100%; padding:6px 8px; border:1px solid #cbd5e1; border-radius:6px;" />
+            </div>
+            ${summerInput}
+          </div>
+        </div>
+      `;
+    }).join("");
+  },
+
+  renderZone6Cards(items) {
+    const disabledAttr = this.isLocked ? "disabled" : "";
+    return items.map((c, idx) => {
+      const quyChuan = this.calcRowQuyChuan(c, "v6");
+      const titleEditorHtml = c.editableTitle
+        ? `
+          <div style="margin-bottom:8px;">
+            <label style="font-size:11px; color:#64748b; display:block; margin-bottom:2px;">Tên hoạt động (Dòng ${c.rowNum})</label>
+            <input type="text" class="cls-field" data-field="tenMon" data-type="text" value="${this.escapeHtml(c.tenMon || "")}" ${disabledAttr} style="width:100%; padding:6px 8px; border:1px solid #cbd5e1; border-radius:6px;" />
+          </div>
+        `
+        : "";
+
+      return `
+        <div class="class-item-card" data-idx="${idx}" style="border:1px solid #cbd5e1; border-radius:10px; padding:12px 14px; margin-bottom:10px; background:#ffffff; box-shadow:0 1px 2px rgba(0,0,0,0.04);">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:10px; border-bottom:1px dashed #e2e8f0; padding-bottom:8px;">
+            <div style="font-weight:700; color:#1a73e8; font-size:13.5px;">
+              ${c.stt}. ${this.escapeHtml(c.tenMon)}
+            </div>
+            <span style="font-weight:700; color:#0f766e; background:#f0fdfa; border:1px solid #99f6e4; padding:3px 10px; border-radius:6px; font-size:12.5px; white-space:nowrap;">
+              Quy chuẩn: <span class="row-qc-val">${quyChuan.toFixed(2)}</span> giờ
+            </span>
+          </div>
+
+          ${titleEditorHtml}
+          <div>
+            <label style="font-size:11px; color:#64748b; display:block; margin-bottom:2px;">Giờ quy chuẩn (Cột N - Ô ${c.cellN})</label>
+            <input type="number" step="0.5" class="cls-field" data-field="cotN" data-type="number" value="${Number(c.cotN || 0)}" ${disabledAttr} style="width:100%; padding:6px 8px; border:1px solid #cbd5e1; border-radius:6px;" />
+          </div>
+        </div>
+      `;
+    }).join("");
+  },
+
+  bindCardInputEvents(containerEl) {
+    containerEl.querySelectorAll(".cls-field").forEach(input => {
+      const eventName = input.tagName === "SELECT" ? "change" : "input";
+      input.addEventListener(eventName, (e) => {
         const card = e.target.closest(".class-item-card");
         const idx = Number(card.dataset.idx);
         const field = e.target.dataset.field;
@@ -650,26 +1029,36 @@ window.DetailsModule = {
 
         const targetList = this.zonesData[this.currentZone];
         const row = targetList[idx];
+        if (!row) return;
+
         row[field] = val;
 
-        // Đồng bộ khóa tương đương để tính toán & lưu không bị lệch
-        if (this.currentZone === "v2" && field === "soLuongHD") {
+        if (this.currentZone === "v2" && field === "soLuong") {
+          row.soLuongHD = val;
           row.soSV = val;
           row.soGio = val;
-        } else if (this.currentZone === "v3" && field === "soBaiCham") {
+        } else if (this.currentZone === "v3" && field === "soLuong") {
+          row.soBaiCham = val;
           row.soSV = val;
           row.soGio = val;
         } else if (this.currentZone === "v4" && field === "soDe") {
+          row.soLuong = val;
           row.soSV = val;
           row.soGio = val;
         } else if (["v2", "v3", "v4"].includes(this.currentZone) && field === "heSo") {
           row.heSoLop = val;
+        } else if (this.currentZone === "v6") {
+          if (field === "cotN") row.soGio = val;
+          if (field === "tenMon") row.noiDung = val;
         }
 
         const qc = this.calcRowQuyChuan(row, this.currentZone);
         row.quyChuan = qc;
+
         if (this.currentZone === "v1") {
           row.heSo = Number(((parseFloat(row.heSoLop) || 1) * (parseFloat(row.heSoMon) || 1)).toFixed(4));
+        } else if (this.currentZone === "v5") {
+          row.soGio = qc;
         }
 
         const qcSpan = card.querySelector(".row-qc-val");
@@ -680,61 +1069,50 @@ window.DetailsModule = {
     });
   },
 
-  toggleInlineAddForm(show) {
-    const box = document.getElementById("inlineZoneAddBox");
-    if (box) box.style.display = show ? "block" : "none";
-  },
-
+  // Xác nhận thêm dòng mới cho cả Vùng 1, 2, 3, 4
   confirmInlineAddItem() {
     if (this.isLocked) return;
-    if (!Array.isArray(this.zonesData[this.currentZone])) {
-      this.zonesData[this.currentZone] = [];
-    }
+    if (!["v1", "v2", "v3", "v4"].includes(this.currentZone)) return;
 
-    if (this.currentZone === "v58") {
-      const loai = document.getElementById("newZ_loaiV58")?.value || "v8";
-      const tenMon = (document.getElementById("newZ_tenMon")?.value || "").trim();
-      const hk1 = parseFloat(document.getElementById("newZ_hocKy1")?.value || 0);
-      const hk2 = parseFloat(document.getElementById("newZ_hocKy2")?.value || 0);
-      const hkHe = parseFloat(document.getElementById("newZ_hocKyHe")?.value || 0);
-      const qcV8 = parseFloat(document.getElementById("newZ_quyChuan")?.value || 0);
-
-      const isVung567 = loai === "v567";
-      const quyChuan = isVung567 ? Number((hk1 + hk2 + hkHe).toFixed(2)) : Number(qcV8.toFixed(2));
-      const newItem = this.normalizeIncomingItem({
-        tenMon,
-        isVung567,
-        hocKy1: hk1,
-        hocKy2: hk2,
-        hocKyHe: hkHe,
-        quyChuan
-      }, "v58");
-
-      if (!this.isMeaningfulRow(newItem)) {
-        alert("Vui lòng nhập nội dung hoạt động hoặc số giờ quy chuẩn!");
-        return;
-      }
-      this.zonesData.v58.push(newItem);
-      this.renderCurrentZone();
-      this.enableSaveBtn();
-      return;
-    }
-
-    const maChu = (document.getElementById("newZ_maChu")?.value || "").trim();
+    const maChu = (document.getElementById("newZ_maChu")?.value || "").trim().toUpperCase();
     const maSo = (document.getElementById("newZ_maSo")?.value || "").trim();
     const tenMon = (document.getElementById("newZ_tenMon")?.value || "").trim();
     const khoiLop = (document.getElementById("newZ_khoiLop")?.value || "").trim();
     const loaiLop = (document.getElementById("newZ_loaiLop")?.value || "").trim();
     const hocKy = (document.getElementById("newZ_hocKy")?.value || "1").trim();
-    const soLuong = parseFloat(document.getElementById("newZ_soLuong")?.value || 0);
-    const heSo = parseFloat(document.getElementById("newZ_heSo")?.value || 1);
-    const donViTinh = (document.getElementById("newZ_donViTinh")?.value || "").trim();
-    const lanThi = (document.getElementById("newZ_lanThi")?.value || "1").trim();
     const soTinChi = parseFloat(document.getElementById("newZ_soTinChi")?.value || 0);
 
+    if (this.currentZone === "v1") {
+      const soSV = parseFloat(document.getElementById("newZ_soSV")?.value || 0);
+      const heSoLop = parseFloat(document.getElementById("newZ_heSoLop")?.value || 1);
+      const heSoMon = parseFloat(document.getElementById("newZ_heSoMon")?.value || 1);
+      const soGio = parseFloat(document.getElementById("newZ_soGio")?.value || 0);
+
+      const newItem = this.normalizeIncomingItem({
+        maChu, maSo, tenMon, khoiLop, loaiLop, hocKy, soTinChi,
+        soSV, heSoLop, heSoMon, soGio
+      }, "v1");
+
+      if (!this.isMeaningfulRow(newItem)) {
+        alert("Vui lòng chọn học phần hoặc nhập số giờ giảng dạy!");
+        return;
+      }
+
+      this.zonesData.v1.push(newItem);
+      this.classes = this.zonesData.v1;
+      this.renderCurrentZone();
+      this.enableSaveBtn();
+      return;
+    }
+
+    const soLuong = parseFloat(document.getElementById("newZ_soLuong")?.value || 0);
+    const heSo = parseFloat(document.getElementById("newZ_heSo")?.value || (this.currentZone === "v3" ? 0.04 : (this.currentZone === "v4" ? 0.8 : 1)));
+    const donViTinh = (document.getElementById("newZ_donViTinh")?.value || (this.currentZone === "v3" ? "Bài" : (this.currentZone === "v4" ? "Đề" : "Giờ"))).trim();
+
     const rawObj = {
-      maChu, maSo, tenMon, khoiLop, loaiLop, hocKy,
-      soTinChi, donViTinh, lanThi,
+      maChu, maSo, tenMon, khoiLop, loaiLop, hocKy, soTinChi,
+      donViTinh,
+      soLuong,
       soLuongHD: soLuong,
       soBaiCham: soLuong,
       soDe: soLuong,
@@ -744,7 +1122,7 @@ window.DetailsModule = {
 
     const newItem = this.normalizeIncomingItem(rawObj, this.currentZone);
     if (!this.isMeaningfulRow(newItem)) {
-      alert("Vui lòng nhập ít nhất tên học phần hoặc số lượng!");
+      alert("Vui lòng chọn học phần hoặc nhập số lượng!");
       return;
     }
 
@@ -754,7 +1132,7 @@ window.DetailsModule = {
   },
 
   removeItem(idx) {
-    if (this.isLocked) return;
+    if (this.isLocked || ["v5", "v6"].includes(this.currentZone)) return;
     this.zonesData[this.currentZone].splice(idx, 1);
     if (this.currentZone === "v1") {
       this.classes = this.zonesData.v1;
@@ -763,95 +1141,9 @@ window.DetailsModule = {
     this.enableSaveBtn();
   },
 
-  async openAddPopup() {
-    if (this.isLocked) return;
-    const popup = document.getElementById("addCoursePopup");
-    if (!popup) return;
-    popup.style.display = "flex";
-
-    if (this.catalogList.length === 0) {
-      const sel = document.getElementById("catalogSelect");
-      if (sel) sel.innerHTML = `<option>⏳ Đang tải danh mục TKB...</option>`;
-      try {
-        const res = await window.GasApi.call("getAllTkbClasses", {});
-        this.catalogList = (res && (res.classes || res.data)) ? (res.classes || res.data) : [];
-      } catch (e) {
-        this.catalogList = [];
-      }
-    }
-    this.filterCatalog();
-  },
-
-  closeAddPopup() {
-    const popup = document.getElementById("addCoursePopup");
-    if (popup) popup.style.display = "none";
-  },
-
-  filterCatalog() {
-    const q = (document.getElementById("catalogSearchInput")?.value || "").toLowerCase().trim();
-    const sel = document.getElementById("catalogSelect");
-    if (!sel) return;
-
-    const matched = this.catalogList.filter(item => {
-      const code = `${item.maChu || ""}${item.maSo || ""} ${item.tenMon || ""} ${item.khoiLop || ""}`.toLowerCase();
-      return !q || code.includes(q);
-    }).slice(0, 100);
-
-    sel.innerHTML = matched.map(item => {
-      const realIdx = this.catalogList.indexOf(item);
-      return `<option value="${realIdx}">[${item.hocKy || ""}] ${item.maChu || ""}${item.maSo || ""} - ${item.tenMon || ""} (Lớp: ${item.khoiLop || ""} | ${item.loaiLop || ""} | ${item.soGio || 0}h)</option>`;
-    }).join("");
-  },
-
-  onSelectCatalogItem() {
-    const sel = document.getElementById("catalogSelect");
-    if (!sel || sel.value === "") return;
-    const item = this.catalogList[Number(sel.value)];
-    if (!item) return;
-
-    document.getElementById("addHocKy").value = item.hocKy || "";
-    document.getElementById("addLoaiLop").value = item.loaiLop || "";
-    document.getElementById("addMaChu").value = item.maChu || "";
-    document.getElementById("addMaSo").value = item.maSo || "";
-    document.getElementById("addKhoiLop").value = item.khoiLop || "";
-    document.getElementById("addSoSv").value = Number(item.soSV || 0);
-    document.getElementById("addSoGio").value = Number(item.soGio || 0);
-    document.getElementById("addHeSo").value = Number(item.heSoMon || item.heSo || 1);
-  },
-
-  confirmAndAppendNewCard() {
-    const sel = document.getElementById("catalogSelect");
-    const picked = (sel && sel.value !== "") ? this.catalogList[Number(sel.value)] : null;
-
-    const maChu = (document.getElementById("addMaChu")?.value || "").trim();
-    const maSo = (document.getElementById("addMaSo")?.value || "").trim();
-    const khoiLop = (document.getElementById("addKhoiLop")?.value || "").trim();
-    const loaiLop = (document.getElementById("addLoaiLop")?.value || "LEC").trim();
-    const hocKy = (document.getElementById("addHocKy")?.value || "1").trim();
-    const soSV = Number(document.getElementById("addSoSv")?.value || 0);
-    const soGio = parseFloat(document.getElementById("addSoGio")?.value || 0);
-    const heSoInput = parseFloat(document.getElementById("addHeSo")?.value || 1);
-
-    const hsLop = picked && picked.heSoLop ? parseFloat(picked.heSoLop) : 1;
-    const hsMon = picked && picked.heSoMon ? parseFloat(picked.heSoMon) : heSoInput;
-
-    const newItem = this.normalizeIncomingItem({
-      maChu, maSo,
-      tenMon: picked ? (picked.tenMon || `${maChu}${maSo}`) : `${maChu}${maSo}`,
-      khoiLop, loaiLop, hocKy, soSV,
-      heSoLop: hsLop,
-      heSoMon: hsMon,
-      soGio
-    }, "v1");
-
-    this.zonesData.v1.push(newItem);
-    this.classes = this.zonesData.v1;
-
-    this.closeAddPopup();
-    this.renderCurrentZone();
-    this.enableSaveBtn();
-  },
-
+  // ==========================================================================
+  // LƯU TOÀN BỘ DỮ LIỆU VỀ BACKEND
+  // ==========================================================================
   async saveAllChanges() {
     if (this.isLocked) {
       alert("Bảng kê đang bị KHÓA, không thể lưu!");
@@ -874,12 +1166,25 @@ window.DetailsModule = {
         };
       });
 
+      const normV5 = (this.zonesData.v5 || []).map(c => {
+        const qc = this.calcRowQuyChuan(c, "v5");
+        return { ...c, soGio: qc, quyChuan: qc };
+      });
+
+      const normV6 = (this.zonesData.v6 || []).map(c => {
+        const qc = this.calcRowQuyChuan(c, "v6");
+        return { ...c, cotN: qc, soGio: qc, quyChuan: qc };
+      });
+
       const normalizedZones = {
         v1: normalizeList(this.zonesData.v1, "v1"),
         v2: normalizeList(this.zonesData.v2, "v2"),
         v3: normalizeList(this.zonesData.v3, "v3"),
         v4: normalizeList(this.zonesData.v4, "v4"),
-        v58: normalizeList(this.zonesData.v58, "v58")
+        v5: normV5,
+        v6: normV6,
+        v8: normV6,
+        v58: [...normV5, ...normV6]
       };
 
       const res = await window.GasApi.call("saveTeacherDetails", {
