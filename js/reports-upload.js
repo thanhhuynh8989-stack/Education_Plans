@@ -3,7 +3,6 @@
 // ============================================================================
 window.ReportsModule = {
   currentDownloadUrl: "",
-  statsPollingTimer: null,
 
   async uploadTkbExcel() {
     const fileInput = document.getElementById("tkbExcelFileInput");
@@ -33,7 +32,6 @@ window.ReportsModule = {
         btn.innerText = "⏳ Đang đồng bộ lên Google Sheets...";
         logBox.innerHTML = `⏳ Đã đọc ${rows.length} dòng từ file <strong>${file.name}</strong>. Đang gửi lên máy chủ...`;
 
-        // Khớp chính xác action importTkbData với payload { rows } của Backend
         const res = await window.GasApi.call("importTkbData", { rows: rows });
 
         btn.disabled = false;
@@ -57,7 +55,6 @@ window.ReportsModule = {
     const maGV = window.DetailsModule.currentMaGV;
     if (!maGV) return;
 
-    // Khớp action previewPersonalReport của Backend
     const res = await window.GasApi.call("previewPersonalReport", { maGV });
     if (!res || !res.success) {
       return alert("❌ " + (res ? res.message : "Không thể tạo bản xem trước!"));
@@ -94,10 +91,9 @@ window.ReportsModule = {
     progBox.style.display = "block";
     progBar.style.width = "0%";
     progPct.innerText = "0%";
-    progLbl.innerText = "📊 Đang khởi tạo hàng chờ thống kê...";
+    progLbl.innerText = "📊 Đang chạy thống kê...";
 
     const maGvList = list.map(t => t.maGV);
-    // Khớp action startBatchStatistics của Backend
     const res = await window.GasApi.call("startBatchStatistics", { maGvList });
 
     if (!res || !res.success) {
@@ -113,35 +109,11 @@ window.ReportsModule = {
         progBox.style.display = "none";
         window.TeachersModule.reloadTeachersList();
       }, 1500);
-      return;
     }
-
-    const queueKey = res.queueKey;
-    if (this.statsPollingTimer) clearInterval(this.statsPollingTimer);
-    this.statsPollingTimer = setInterval(async () => {
-      const pRes = await window.GasApi.call("getQueueStatus", { queueKey });
-      if (pRes && pRes.success && pRes.data) {
-        const st = pRes.data;
-        const pct = st.total > 0 ? Math.round((st.processed / st.total) * 100) : 0;
-        progBar.style.width = `${pct}%`;
-        progPct.innerText = `${pct}%`;
-        progLbl.innerText = `📊 Đang thống kê: ${st.processed}/${st.total} giảng viên...`;
-
-        if (st.status === "COMPLETED") {
-          clearInterval(this.statsPollingTimer);
-          progLbl.innerText = "✅ Hoàn thành cập nhật Tổng giờ quy chuẩn!";
-          setTimeout(() => {
-            progBox.style.display = "none";
-            window.TeachersModule.reloadTeachersList();
-          }, 1500);
-        }
-      }
-    }, 2500);
   },
 
   async openLatestReportLink() {
     const user = window.AuthModule.currentUser || {};
-    // Khớp action getPersonalReportLink của Backend
     const res = await window.GasApi.call("getPersonalReportLink", { maGV: user.maGV });
     const targetUrl = res && (res.sheetUrl || res.pdfExportUrl);
     if (res && res.success && targetUrl) {
