@@ -6,7 +6,7 @@ window.AuthModule = {
   _ssoInProgress: false,
   _initialized: false,
 
-  // Chỉ nhận định dạng Mã GV hợp lệ (viết liền, không dấu, không khoảng trắng)
+  // Chỉ nhận chuỗi định dạng Mã tài khoản hợp lệ (viết liền, không dấu, không khoảng trắng)
   isValidMaGvFormat(val) {
     if (!val) return false;
     const str = String(val).trim();
@@ -15,13 +15,14 @@ window.AuthModule = {
 
   extractMaGvFromPayload(obj) {
     if (!obj || typeof obj !== "object") return "";
-    // Ưu tiên các trường chứa Mã tài khoản, tránh lấy nhầm trường user/name/hoTen
+    // Ưu tiên các trường chứa Mã tài khoản, tuyệt đối không lấy trường name/hoTen/user nếu là Họ tên có dấu cách
     const candidates = [
       obj.maGV,
       obj.ma_gv,
       obj.userCode,
       obj.username,
       obj.account,
+      obj.user,
       obj.id
     ];
     for (const c of candidates) {
@@ -75,7 +76,8 @@ window.AuthModule = {
       maGV: urlParams.get("maGV"),
       ma_gv: urlParams.get("ma_gv"),
       username: urlParams.get("username"),
-      userCode: urlParams.get("userCode")
+      userCode: urlParams.get("userCode"),
+      user: urlParams.get("user")
     };
     const ssoMaGV = this.extractMaGvFromPayload(urlObj);
     const ssoTs = urlParams.get("timestamp") || urlParams.get("ts");
@@ -261,7 +263,7 @@ window.AuthModule = {
     }
   },
 
-  logout(silent = false) {
+  logout() {
     sessionStorage.removeItem(window.APP_CONFIG.STORAGE_TOKEN_KEY);
     sessionStorage.removeItem(window.APP_CONFIG.STORAGE_USER_KEY);
     window.CURRENT_SESSION_TOKEN = "";
