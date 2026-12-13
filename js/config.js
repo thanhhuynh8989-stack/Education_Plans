@@ -3,7 +3,6 @@
 // ============================================================================
 window.APP_CONFIG = {
   GAS_API_URL: "https://script.google.com/macros/s/AKfycbz0_wG6J_R3FZk_rv75251mgV_lsaErVWhnSFd-tIghVETqM1d-LogzItMan5iKriaQ/exec",
-
   SET_DTU_URL: "https://thanhhuynh8989-stack.github.io/Education_Statistics/",
 
   STORAGE_TOKEN_KEY: "KLGD_DTU_SESSION_TOKEN",
