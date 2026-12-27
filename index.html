@@ -8,7 +8,7 @@
   <meta name="description" content="Hệ thống Quản lý & Thống kê Kế hoạch Khối lượng Đào tạo Đại học Duy Tân (Mẫu KL 01a – KL 04)">
   <title>Hệ Thống Quản Lý Khối Lượng Giảng Dạy - DTU</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%231a56db'/%3E%3Ctext x='50%25' y='54%25' dominant-baseline='middle' text-anchor='middle' font-size='36'%3E%F0%9F%8E%93%3C/text%3E%3C/svg%3E">
-  <link rel="stylesheet" href="css/style.css?v=23">
+  <link rel="stylesheet" href="css/style.css?v=24">
   <script async src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 </head>
 <body>
@@ -316,9 +316,13 @@
             <select id="tkbSheetSelect"></select>
           </div>
 
+          <!-- KIỂM TRA TRƯỚC KHI TẢI LÊN (DRY-RUN PREVIEW) -->
+          <div id="uploadPreviewBox" class="upload-preview-box" hidden></div>
+
           <div class="smart-sync-panel" style="margin-top:12px;">
             <div class="smart-sync-header">
               <strong>⚙️ Tùy chọn Cập nhật lên sheet nguồn <code>MASTER!TKB</code></strong>
+              <span class="smart-sync-hint">Tự nén payload &amp; chia lô 2.000 dòng/lần chống timeout</span>
             </div>
             <div class="smart-sync-grid">
               <div>
@@ -344,6 +348,17 @@
             </div>
           </div>
 
+          <!-- THANH TIẾN TRÌNH UPLOAD THEO LÔ -->
+          <div id="uploadProgressContainer" class="progress-card" style="margin-top:12px;" hidden>
+            <div class="progress-header">
+              <span id="uploadProgressLabel">⏳ Đang chuẩn bị dữ liệu...</span>
+              <span id="uploadProgressPercent">0%</span>
+            </div>
+            <div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="uploadProgressTrack">
+              <div id="uploadProgressBar" class="progress-fill" style="width: 0%;"></div>
+            </div>
+          </div>
+
           <div class="upload-actions">
             <button type="button" id="btnUploadTkb" class="btn-primary" onclick="window.ReportsModule.uploadTkbExcel()">
               🚀 Tải lên &amp; Đồng bộ TKB
@@ -351,6 +366,7 @@
           </div>
 
           <div id="uploadResultLog" class="upload-log" role="status"></div>
+          <div id="uploadPostActionBox" style="margin-top:10px;" hidden></div>
         </div>
       </section>
     </main>
@@ -437,14 +453,14 @@
     </div>
   </dialog>
 
-  <script src="js/config.js?v=26"></script>
-  <script src="js/utils.js?v=26"></script>
-  <script src="js/api.js?v=26"></script>
-  <script src="js/auth-sso.js?v=26"></script>
-  <script src="js/teachers-ui.js?v=26"></script>
-  <script src="js/details-modal.js?v=26"></script>
-  <script src="js/courses-dmhp.js?v=26"></script>
-  <script src="js/reports-upload.js?v=26"></script>
-  <script src="js/main.js?v=26"></script>
+  <script src="js/config.js?v=27"></script>
+  <script src="js/utils.js?v=27"></script>
+  <script src="js/api.js?v=27"></script>
+  <script src="js/auth-sso.js?v=27"></script>
+  <script src="js/teachers-ui.js?v=27"></script>
+  <script src="js/details-modal.js?v=27"></script>
+  <script src="js/courses-dmhp.js?v=27"></script>
+  <script src="js/reports-upload.js?v=27"></script>
+  <script src="js/main.js?v=27"></script>
 </body>
 </html>
