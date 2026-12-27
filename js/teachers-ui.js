@@ -68,6 +68,19 @@ window.TeachersModule = {
     return this.parseBool(teacher.isLocked ?? teacher.locked ?? teacher.isTeacherLocked);
   },
 
+  isTeacherPendingSync(teacher) {
+    if (!teacher) return false;
+    if (teacher.syncPending === true || teacher.choDongBo === true) return true;
+    const raw = String(teacher.trangThai || teacher.status || teacher.syncStatus || "").trim().toUpperCase();
+    return raw.includes("CHỜ_ĐỒNG_BỘ") || raw.includes("CHO_DONG_BO") || raw.includes("PENDING");
+  },
+
+  toggleSmartSyncPanel(forceState = null) {
+    const panel = document.getElementById("smartSyncOptionsPanel");
+    if (!panel) return;
+    panel.hidden = forceState !== null ? !forceState : !panel.hidden;
+  },
+
   async initStartupData() {
     this.init();
     await Promise.all([
@@ -178,8 +191,10 @@ window.TeachersModule = {
 
       const hours = window.AppUtils.parseNumber(t.gioQuyChuan, 0);
       const effectiveLocked = this.isTeacherEffectivelyLocked(t);
+      const pendingSync = this.isTeacherPendingSync(t);
       let matchStatus = true;
-      if (status === "locked") matchStatus = effectiveLocked;
+      if (status === "pending-sync") matchStatus = pendingSync;
+      else if (status === "locked") matchStatus = effectiveLocked;
       else if (status === "unlocked") matchStatus = !effectiveLocked;
       else if (status === "zero") matchStatus = hours <= 0;
       else if (status === "has-hours") matchStatus = hours > 0;
@@ -252,12 +267,17 @@ window.TeachersModule = {
       const hours = window.AppUtils.parseNumber(t.gioQuyChuan, 0);
       const individualLocked = this.parseBool(t.isLocked);
       const isLocked = masterLocked || individualLocked;
+      const pendingSync = this.isTeacherPendingSync(t);
 
       const lockPill = masterLocked
         ? '<span class="lock-pill locked">🔒 Khóa toàn hệ thống</span>'
         : (individualLocked
           ? '<span class="lock-pill locked">🔒 Đã khóa cá nhân</span>'
           : '<span class="lock-pill unlocked">🔓 Đang mở</span>');
+
+      const pendingPill = pendingSync
+        ? '<span class="pending-sync-pill" title="Có biến động lớp trên TKB mới">🔄 Chờ đồng bộ</span>'
+        : "";
 
       const disableUnlockForManager = masterLocked && !user.isAdmin;
       const lockBtnHtml = canManage
@@ -273,7 +293,7 @@ window.TeachersModule = {
           <div>
             <div class="teacher-card-top">
               <div>
-                <span class="teacher-code">${esc(maGV)}</span>
+                <span class="teacher-code">${esc(maGV)}</span> ${pendingPill}
                 <div class="teacher-title-line">${esc(hoTen)}</div>
               </div>
               ${lockPill}
@@ -435,7 +455,56 @@ window.TeachersModule = {
       return;
     }
 
-    if (!confirm(`Bạn muốn đồng bộ lịch từ TKB Tổng vào File cá nhân cho ${this.filteredTeachers.length} giảng viên đang hiển thị?`)) {
+    const scopeVal = document.getElementById("syncSemesterScope")?.value || "ALL";
+    const scopeMap = {
+      ALL: ["1", "2", "HÈ"],
+      HK2_HE: ["2", "HÈ"],
+      HK2: ["2"],
+      HE: ["HÈ"],
+      HK1: ["1"]
+    };
+    const scopeLabelMap = {
+      ALL: "Tất cả (HK I + HK II + HK Hè — Smart Merge từng dòng)",
+      HK2_HE: "Chỉ HK II & HK Hè (Giữ nguyên HK I)",
+      HK2: "Chỉ Học kỳ II",
+      HE: "Chỉ Học kỳ Hè",
+      HK1: "Chỉ Học kỳ I"
+    };
+    const targetSemesters = scopeMap[scopeVal] || ["1", "2", "HÈ"];
+    const mergeMode = document.getElementById("syncMergeMode")?.value || "smart_sync";
+    const lockedPolicy = document.getElementById("syncLockedPolicy")?.value || "update_and_unlock";
+    const onlyPending = Boolean(document.getElementById("syncOnlyPendingChk")?.checked);
+    const preserveSplitV2 = document.getElementById("syncPreserveSplitV2Chk")?.checked !== false;
+
+    const targetList = onlyPending
+      ? this.filteredTeachers.filter(t => this.isTeacherPendingSync(t))
+      : this.filteredTeachers;
+
+    if (targetList.length === 0) {
+      window.AppUtils.toast("Không có giảng viên nào đang ở trạng thái CHỜ_ĐỒNG_BỘ trong danh sách hiện tại!", "info");
+      return;
+    }
+
+    const lockedCount = targetList.filter(t => this.parseBool(t.isLocked)).length;
+    const modeLabel = mergeMode === "append_only"
+      ? "Chỉ bổ sung lớp mới (không tự xóa lớp ngoài TKB)"
+      : "Đồng bộ chuẩn theo TKB (gỡ lớp chuyển GV, bảo toàn V4 Số đề & V5–V8)";
+    const lockLabelMap = {
+      update_and_unlock: "Cập nhật & tự mở khóa riêng GV có đổi lớp",
+      skip_locked: "Bỏ qua GV đang bị khóa",
+      force_keep_lock: "Cập nhật file & cột Q, giữ nguyên khóa"
+    };
+    const lockNote = lockedCount > 0
+      ? `\n• Có ${lockedCount} GV đang KHÓA → ${lockLabelMap[lockedPolicy] || lockedPolicy}`
+      : "";
+
+    const confirmText =
+      `Chạy Đồng bộ thông minh (Smart Merge) cho ${targetList.length} giảng viên?\n\n` +
+      `• Phạm vi học kỳ: ${scopeLabelMap[scopeVal] || scopeVal}\n` +
+      `• Chế độ gộp: ${modeLabel}${lockNote}\n` +
+      `• Luôn bảo toàn 100% Số đề (V4), Vùng 5–8 và tự cập nhật cột Q (DS_GV).`;
+
+    if (!confirm(confirmText)) {
       return;
     }
 
@@ -454,11 +523,24 @@ window.TeachersModule = {
       progBar.classList.add("is-indeterminate");
     }
     if (progPct) progPct.textContent = "Đang chạy...";
-    if (progLbl) progLbl.textContent = `⏳ Đang đồng bộ TKB cho ${this.filteredTeachers.length} giảng viên...`;
+    if (progLbl) progLbl.textContent = `⏳ Đang Smart Merge TKB (${targetSemesters.join(", ")}) cho ${targetList.length} giảng viên...`;
 
     try {
-      const maGvList = this.filteredTeachers.map(t => t.maGV);
-      const res = await window.GasApi.call("startBatchSync", { maGvList });
+      const maGvList = targetList.map(t => t.maGV);
+      const auditMeta = (window.AuthModule && typeof window.AuthModule.getAuditUserMeta === "function")
+        ? window.AuthModule.getAuditUserMeta()
+        : {};
+
+      const res = await window.GasApi.call("startBatchSync", {
+        maGvList,
+        targetSemesters,
+        semesterScope: scopeVal,
+        mergeMode,
+        lockedPolicy,
+        preserveSplitV2,
+        onlyPending,
+        ...auditMeta
+      });
 
       if (progBar) progBar.classList.remove("is-indeterminate");
 
@@ -472,7 +554,7 @@ window.TeachersModule = {
       if (progPct) progPct.textContent = "100%";
       if (progTrack) progTrack.setAttribute("aria-valuenow", "100");
       if (progLbl) progLbl.textContent = "✅ " + (res.message || "Hoàn thành đồng bộ dữ liệu!");
-      window.AppUtils.toast(res.message || "Đã hoàn thành đồng bộ TKB!", "success");
+      window.AppUtils.toast(res.message || "Đã hoàn thành đồng bộ TKB!", "success", 6000);
 
       setTimeout(() => {
         if (progBox) progBox.hidden = true;

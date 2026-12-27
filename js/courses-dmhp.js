@@ -207,10 +207,15 @@ window.CoursesModule = {
       btnEl.textContent = "⏳";
     }
 
+    const auditMeta = (window.AuthModule && typeof window.AuthModule.getAuditUserMeta === "function")
+      ? window.AuthModule.getAuditUserMeta()
+      : {};
+
     const res = await window.GasApi.call("updateClassAssignment", {
       tkbRowIndex: tkbRowIndex,
       newMaGV: newMaGV,
-      newTenGV: newTenGV
+      newTenGV: newTenGV,
+      ...auditMeta
     });
 
     if (btnEl) {
