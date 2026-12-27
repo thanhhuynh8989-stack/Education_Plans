@@ -10,6 +10,8 @@ window.DetailsModule = {
   currentHoTen: "",
   currentTeacherInfo: null,
   isLocked: false,
+  isMasterLocked: false,
+  isIndividualLocked: false,
   hasUnsavedChanges: false,
   classes: [],
   zonesData: {
@@ -334,6 +336,115 @@ window.DetailsModule = {
     return hasText || hasNum;
   },
 
+  parseBool(val) {
+    if (window.AppUtils && typeof window.AppUtils.parseBoolean === "function") {
+      return window.AppUtils.parseBoolean(val);
+    }
+    return val === true || String(val).trim().toUpperCase() === "TRUE" || String(val).trim().toUpperCase() === "LOCK";
+  },
+
+  applyLockState({ detailsRes = null, teacherInfo = null, masterLocked = false } = {}) {
+    const isMaster =
+      this.parseBool(masterLocked) ||
+      this.parseBool(detailsRes && (detailsRes.isMasterLocked ?? detailsRes.masterLocked));
+
+    const isIndiv =
+      this.parseBool(detailsRes && (detailsRes.isLocked ?? detailsRes.locked ?? detailsRes.isTeacherLocked)) ||
+      this.parseBool(teacherInfo && (teacherInfo.isLocked ?? teacherInfo.locked ?? teacherInfo.isTeacherLocked));
+
+    this.isMasterLocked = isMaster;
+    this.isIndividualLocked = isIndiv;
+    this.isLocked = isMaster || isIndiv;
+
+    if (this.isLocked) {
+      this.hasUnsavedChanges = false;
+      this.setSaveButtonState(false);
+    } else {
+      this.setSaveButtonState(this.hasUnsavedChanges);
+    }
+    return this.isLocked;
+  },
+
+  syncLockStateFromGlobal() {
+    const modal = document.getElementById("detailsModal");
+    if (!modal || !modal.open || !this.currentMaGV) return;
+
+    const teacherInfo = (window.TeachersModule && Array.isArray(window.TeachersModule.allTeachers))
+      ? window.TeachersModule.allTeachers.find(t => String(t.maGV).toUpperCase() === String(this.currentMaGV).toUpperCase())
+      : this.currentTeacherInfo;
+
+    if (teacherInfo) this.currentTeacherInfo = teacherInfo;
+    const masterLocked = Boolean(window.TeachersModule && window.TeachersModule.globalIsMasterLocked);
+
+    const prevLocked = this.isLocked;
+    const prevMaster = this.isMasterLocked;
+    const prevIndiv = this.isIndividualLocked;
+
+    this.applyLockState({ teacherInfo, masterLocked });
+
+    if (prevLocked !== this.isLocked || prevMaster !== this.isMasterLocked || prevIndiv !== this.isIndividualLocked) {
+      this.renderCurrentZone();
+    }
+  },
+
+  async fetchLiveLockStatus(maGV) {
+    const fallbackMaster = Boolean(window.TeachersModule && window.TeachersModule.globalIsMasterLocked);
+    const cachedTeacher = (window.TeachersModule && Array.isArray(window.TeachersModule.allTeachers))
+      ? window.TeachersModule.allTeachers.find(t => String(t.maGV).toUpperCase() === String(maGV).toUpperCase())
+      : this.currentTeacherInfo;
+    const fallbackIndiv = this.parseBool(cachedTeacher && (cachedTeacher.isLocked ?? cachedTeacher.locked));
+
+    const [masterRes, teachersRes] = await Promise.all([
+      window.GasApi.call("getMasterLockStatus", {}).catch(() => null),
+      window.GasApi.call("getAccessibleTeachers", {}).catch(() => null)
+    ]);
+
+    let masterLocked = fallbackMaster;
+    let masterOk = false;
+    if (masterRes && masterRes.success) {
+      masterOk = true;
+      masterLocked = this.parseBool(masterRes.isLocked);
+      if (window.TeachersModule && typeof window.TeachersModule.updateMasterLockUI === "function") {
+        // Cập nhật trạng thái toàn cục (tránh re-render vòng lặp trước khi modal tự render)
+        window.TeachersModule.globalIsMasterLocked = masterLocked;
+        const banner = document.getElementById("masterLockBanner");
+        if (banner) banner.hidden = !masterLocked;
+      }
+    }
+
+    let freshTeacher = cachedTeacher || null;
+    let individualLocked = fallbackIndiv;
+    let teacherOk = false;
+    if (teachersRes && teachersRes.success) {
+      const list = teachersRes.teachers || teachersRes.data || [];
+      const found = list.find(t => String(t.maGV).toUpperCase() === String(maGV).toUpperCase());
+      if (found) {
+        teacherOk = true;
+        individualLocked = this.parseBool(found.isLocked ?? found.locked ?? found.isTeacherLocked);
+        freshTeacher = { ...found, isLocked: individualLocked };
+        if (window.TeachersModule && Array.isArray(window.TeachersModule.allTeachers)) {
+          const idx = window.TeachersModule.allTeachers.findIndex(
+            t => String(t.maGV).toUpperCase() === String(maGV).toUpperCase()
+          );
+          if (idx !== -1) {
+            window.TeachersModule.allTeachers[idx] = {
+              ...window.TeachersModule.allTeachers[idx],
+              isLocked: individualLocked
+            };
+          }
+        }
+      }
+    }
+
+    return {
+      masterLocked,
+      individualLocked,
+      teacherInfo: freshTeacher,
+      masterOk,
+      teacherOk
+    };
+  },
+
   // --------------------------------------------------------------------------
   // [NHÓM 4] MỞ / ĐÓNG MODAL & TẢI DỮ LIỆU TỪ BACKEND
   // --------------------------------------------------------------------------
@@ -345,6 +456,9 @@ window.DetailsModule = {
     this.zoneSemesterFilter = "all";
     this.zoneSearchQuery = "";
     this.hasUnsavedChanges = false;
+    this.isLocked = false;
+    this.isMasterLocked = false;
+    this.isIndividualLocked = false;
 
     this.currentTeacherInfo = (window.TeachersModule && Array.isArray(window.TeachersModule.allTeachers))
       ? window.TeachersModule.allTeachers.find(t => String(t.maGV).toUpperCase() === String(maGV).toUpperCase())
@@ -370,8 +484,30 @@ window.DetailsModule = {
     if (bodyEl) bodyEl.innerHTML = `<div class="loading-placeholder">⏳ Đang tải dữ liệu bảng kê...</div>`;
 
     try {
-      const rawRes = await window.GasApi.call("getTeacherDetails", { maGV });
+      // Tải song song dữ liệu bảng kê + trạng thái Master Lock + trạng thái Khóa cá nhân mới nhất
+      // (Khắc phục trường hợp backend getTeacherDetails trả isLocked=false dù getAccessibleTeachers hoặc CONFIG!B24 đang khóa)
+      const [rawRes, liveLock] = await Promise.all([
+        window.GasApi.call("getTeacherDetails", { maGV }),
+        this.fetchLiveLockStatus(maGV)
+      ]);
+
+      if (liveLock && liveLock.teacherInfo) {
+        this.currentTeacherInfo = liveLock.teacherInfo;
+      }
+
       if (rawRes && rawRes.success === false) {
+        if (this.parseBool(rawRes.isLocked)) {
+          this.applyLockState({
+            detailsRes: rawRes,
+            teacherInfo: this.currentTeacherInfo,
+            masterLocked: liveLock ? liveLock.masterLocked : false
+          });
+          if (subEl) subEl.textContent = "🔒 Bảng kê hiện đang bị KHÓA";
+          if (bodyEl) {
+            bodyEl.innerHTML = `<div class="modal-lock-banner" role="alert">🔒 ${this.escapeHtml(rawRes.message || "Bảng kê hiện đang ở trạng thái KHÓA.")}</div>`;
+          }
+          return;
+        }
         throw new Error(rawRes.message || "Không thể tải bảng kê từ máy chủ");
       }
 
@@ -379,7 +515,13 @@ window.DetailsModule = {
         ? { ...rawRes, ...rawRes.data }
         : (rawRes || {});
 
-      this.isLocked = Boolean(res.isLocked);
+      // Gộp toàn bộ nguồn khóa: getTeacherDetails.isLocked + getAccessibleTeachers.isLocked + Master Lock (CONFIG!B24)
+      this.applyLockState({
+        detailsRes: res,
+        teacherInfo: this.currentTeacherInfo,
+        masterLocked: liveLock ? liveLock.masterLocked : Boolean(window.TeachersModule && window.TeachersModule.globalIsMasterLocked)
+      });
+
       const zones = res.zones || {};
 
       this.zonesData = {
@@ -467,8 +609,14 @@ window.DetailsModule = {
   setSaveButtonState(enabled) {
     const btnSave = document.getElementById("btnSaveDetails");
     if (!btnSave) return;
-    btnSave.disabled = !enabled;
-    btnSave.className = enabled ? "btn-save-active" : "btn-save-disabled";
+    const effectiveEnabled = Boolean(enabled) && !this.isLocked;
+    btnSave.disabled = !effectiveEnabled;
+    btnSave.className = effectiveEnabled ? "btn-save-active" : "btn-save-disabled";
+    if (this.isLocked) {
+      btnSave.textContent = this.isMasterLocked ? "🔒 KHÓA HỆ THỐNG" : "🔒 ĐÃ KHÓA";
+    } else if (btnSave.textContent !== "⏳ Đang lưu..." && btnSave.textContent !== "⏳ Đang kiểm tra khóa...") {
+      btnSave.textContent = "💾 CẬP NHẬT";
+    }
   },
 
   enableSaveBtn() {
@@ -599,7 +747,9 @@ window.DetailsModule = {
       : `Nguồn: TKB Master`;
 
     const lockNotice = this.isLocked
-      ? "🔒 BẢNG KÊ ĐANG KHÓA (Chỉ xem)"
+      ? (this.isMasterLocked
+        ? "🔒 HỆ THỐNG ĐANG KHÓA TOÀN BỘ (MASTER LOCK — Chỉ xem)"
+        : "🔒 BẢNG KÊ ĐANG BỊ KHÓA CÁ NHÂN (Chỉ xem)")
       : (this.hasUnsavedChanges ? "● Có thay đổi chưa lưu — bấm CẬP NHẬT để lưu" : "Chỉnh sửa trực tiếp và bấm CẬP NHẬT để lưu");
 
     subEl.textContent = `${lockNotice} • ${sourceBadge}`;
@@ -752,6 +902,10 @@ window.DetailsModule = {
   },
 
   async toggleInlineAddForm(show) {
+    if (show && this.isLocked) {
+      window.AppUtils.toast("Bảng kê đang bị KHÓA, không thể thêm dòng mới!", "warning");
+      return;
+    }
     const box = document.getElementById("inlineZoneAddBox");
     if (!box) return;
     box.hidden = !show;
@@ -982,7 +1136,16 @@ window.DetailsModule = {
       `;
     }
 
+    const lockBannerHtml = this.isLocked
+      ? `<div class="modal-lock-banner" role="alert">${
+          this.isMasterLocked
+            ? "🔒 <strong>HỆ THỐNG ĐANG KHÓA TOÀN BỘ (MASTER LOCK):</strong> Bảng kê chỉ được xem và xuất báo cáo, không thể chỉnh sửa hay cập nhật."
+            : "🔒 <strong>BẢNG KÊ ĐANG BỊ KHÓA CÁ NHÂN:</strong> Bạn chỉ có thể xem và xuất báo cáo, không thể chỉnh sửa hay cập nhật cho đến khi Quản lý/Admin mở khóa."
+        }</div>`
+      : "";
+
     const headerBar = `
+      ${lockBannerHtml}
       <div class="zone-header-bar">
         <div>
           <div class="zone-title">${zoneTitles[this.currentZone] || "Danh sách mục"}${countSuffix}</div>
@@ -990,7 +1153,7 @@ window.DetailsModule = {
         </div>
         ${actionBtnHtml}
       </div>
-      ${this.renderInlineAddFormHtml(this.currentZone)}
+      ${this.isLocked ? "" : this.renderInlineAddFormHtml(this.currentZone)}
       ${filterBarHtml}
     `;
 
@@ -1257,6 +1420,7 @@ window.DetailsModule = {
     containerEl.querySelectorAll(".cls-field").forEach(input => {
       const eventName = input.tagName === "SELECT" ? "change" : "input";
       input.addEventListener(eventName, (e) => {
+        if (this.isLocked) return;
         const card = e.target.closest(".class-item-card");
         if (!card) return;
         const idx = Number(card.dataset.idx);
@@ -1405,18 +1569,57 @@ window.DetailsModule = {
   },
 
   async saveAllChanges() {
-    if (this.isLocked) {
-      window.AppUtils.toast("Bảng kê đang bị KHÓA, không thể lưu!", "warning");
+    if (this.isLocked || this.isMasterLocked || (window.TeachersModule && window.TeachersModule.globalIsMasterLocked)) {
+      this.applyLockState({
+        teacherInfo: this.currentTeacherInfo,
+        masterLocked: Boolean(this.isMasterLocked || (window.TeachersModule && window.TeachersModule.globalIsMasterLocked))
+      });
+      this.renderCurrentZone();
+      window.AppUtils.toast(
+        this.isMasterLocked
+          ? "Hệ thống đang KHÓA TOÀN BỘ (Master Lock), không thể lưu!"
+          : "Bảng kê đang bị KHÓA CÁ NHÂN, không thể lưu!",
+        "warning"
+      );
       return;
     }
 
     const btnSave = document.getElementById("btnSaveDetails");
     if (btnSave) {
       btnSave.disabled = true;
-      btnSave.textContent = "⏳ Đang lưu...";
+      btnSave.textContent = "⏳ Đang kiểm tra khóa...";
     }
 
     try {
+      // Xác minh trực tiếp trạng thái Khóa cá nhân & Master Lock mới nhất trên máy chủ trước khi ghi đè
+      const liveLock = await this.fetchLiveLockStatus(this.currentMaGV);
+      if (liveLock && liveLock.teacherInfo) {
+        this.currentTeacherInfo = liveLock.teacherInfo;
+      }
+      if (liveLock && (liveLock.masterLocked || liveLock.individualLocked)) {
+        this.applyLockState({
+          teacherInfo: this.currentTeacherInfo,
+          masterLocked: liveLock.masterLocked
+        });
+        this.hasUnsavedChanges = false;
+        this.renderCurrentZone();
+        if (window.TeachersModule && typeof window.TeachersModule.filterTeachers === "function") {
+          window.TeachersModule.filterTeachers();
+        }
+        window.AppUtils.toast(
+          liveLock.masterLocked
+            ? "🔒 Hệ thống vừa được bật MASTER LOCK — thao tác lưu đã bị chặn!"
+            : "🔒 Bảng kê này đã bị KHÓA CÁ NHÂN — thao tác lưu đã bị chặn!",
+          "error",
+          6000
+        );
+        return;
+      }
+
+      if (btnSave) {
+        btnSave.textContent = "⏳ Đang lưu...";
+      }
+
       const stripInternal = (obj) => {
         const clean = { ...obj };
         delete clean._edited;
@@ -1456,6 +1659,11 @@ window.DetailsModule = {
       });
 
       if (!res || !res.success) {
+        if (res && this.parseBool(res.isLocked)) {
+          this.applyLockState({ detailsRes: res, teacherInfo: this.currentTeacherInfo, masterLocked: this.isMasterLocked });
+          this.hasUnsavedChanges = false;
+          this.renderCurrentZone();
+        }
         throw new Error((res && res.message) || "Máy chủ từ chối lưu bảng kê!");
       }
 
@@ -1478,9 +1686,11 @@ window.DetailsModule = {
     } catch (err) {
       console.error("❌ [LỖI LƯU BẢNG KÊ]:", err);
       window.AppUtils.toast("Lỗi khi lưu: " + err.message, "error", 5500);
-      this.setSaveButtonState(true);
+      if (!this.isLocked) {
+        this.setSaveButtonState(true);
+      }
     } finally {
-      if (btnSave) btnSave.textContent = "💾 CẬP NHẬT";
+      this.setSaveButtonState(this.hasUnsavedChanges);
     }
   }
 };

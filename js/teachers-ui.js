@@ -55,10 +55,35 @@ window.TeachersModule = {
     }
   },
 
+  parseBool(val) {
+    if (window.AppUtils && typeof window.AppUtils.parseBoolean === "function") {
+      return window.AppUtils.parseBoolean(val);
+    }
+    return val === true || String(val).trim().toUpperCase() === "TRUE" || String(val).trim().toUpperCase() === "LOCK";
+  },
+
+  isTeacherEffectivelyLocked(teacher) {
+    if (this.globalIsMasterLocked) return true;
+    if (!teacher) return false;
+    return this.parseBool(teacher.isLocked ?? teacher.locked ?? teacher.isTeacherLocked);
+  },
+
+  async initStartupData() {
+    this.init();
+    await Promise.all([
+      this.checkMasterLockOnStartup(),
+      this.reloadTeachersList()
+    ]);
+    // Đảm bảo UI phản ánh chính xác trạng thái Master Lock sau khi cả hai lời gọi hoàn tất
+    if (this.allTeachers.length > 0) {
+      this.filterTeachers();
+    }
+  },
+
   async reloadTeachersList() {
     this.init();
     const container = document.getElementById("teachersListContainer");
-    if (container) {
+    if (container && this.allTeachers.length === 0) {
       container.innerHTML = '<div class="loading-placeholder">⏳ Đang tải danh sách giảng viên...</div>';
     }
 
@@ -68,13 +93,18 @@ window.TeachersModule = {
       if (container) {
         container.innerHTML = `<div class="error-state-box">❌ ${msg}</div>`;
       }
-      return;
+      return [];
     }
 
-    this.allTeachers = res.teachers || res.data || [];
+    const rawList = res.teachers || res.data || [];
+    this.allTeachers = rawList.map(t => ({
+      ...t,
+      isLocked: this.parseBool(t.isLocked ?? t.locked ?? t.isTeacherLocked)
+    }));
     this.populateFilterDropdowns();
     this.updateTeachersDatalist();
     this.filterTeachers();
+    return this.allTeachers;
   },
 
   populateFilterDropdowns() {
@@ -147,9 +177,10 @@ window.TeachersModule = {
       const matchBm = !bm || String(t.boMon || "").trim() === bm;
 
       const hours = window.AppUtils.parseNumber(t.gioQuyChuan, 0);
+      const effectiveLocked = this.isTeacherEffectivelyLocked(t);
       let matchStatus = true;
-      if (status === "locked") matchStatus = Boolean(t.isLocked);
-      else if (status === "unlocked") matchStatus = !t.isLocked;
+      if (status === "locked") matchStatus = effectiveLocked;
+      else if (status === "unlocked") matchStatus = !effectiveLocked;
       else if (status === "zero") matchStatus = hours <= 0;
       else if (status === "has-hours") matchStatus = hours > 0;
 
@@ -181,7 +212,7 @@ window.TeachersModule = {
     list.forEach(t => {
       const h = window.AppUtils.parseNumber(t.gioQuyChuan, 0);
       totalHours += h;
-      if (t.isLocked) lockedCount++;
+      if (this.isTeacherEffectivelyLocked(t)) lockedCount++;
       if (h <= 0) zeroCount++;
     });
 
@@ -213,20 +244,26 @@ window.TeachersModule = {
     const esc = window.AppUtils.escapeHtml;
     const user = window.AuthModule.currentUser || {};
     const canManage = !!(user.isAdmin || user.isManager);
+    const masterLocked = Boolean(this.globalIsMasterLocked);
 
     container.innerHTML = list.map(t => {
       const maGV = String(t.maGV || "");
       const hoTen = String(t.hoTen || "");
       const hours = window.AppUtils.parseNumber(t.gioQuyChuan, 0);
-      const isLocked = Boolean(t.isLocked);
+      const individualLocked = this.parseBool(t.isLocked);
+      const isLocked = masterLocked || individualLocked;
 
-      const lockPill = isLocked
-        ? '<span class="lock-pill locked">🔒 Đã khóa</span>'
-        : '<span class="lock-pill unlocked">🔓 Đang mở</span>';
+      const lockPill = masterLocked
+        ? '<span class="lock-pill locked">🔒 Khóa toàn hệ thống</span>'
+        : (individualLocked
+          ? '<span class="lock-pill locked">🔒 Đã khóa cá nhân</span>'
+          : '<span class="lock-pill unlocked">🔓 Đang mở</span>');
 
+      const disableUnlockForManager = masterLocked && !user.isAdmin;
       const lockBtnHtml = canManage
         ? `<button type="button" class="btn-sm ${isLocked ? "btn-danger" : "btn-secondary"}"
-                   data-action="toggle-lock" data-magv="${esc(maGV)}" data-locked="${isLocked ? "true" : "false"}">
+                   data-action="toggle-lock" data-magv="${esc(maGV)}" data-locked="${individualLocked ? "true" : "false"}"
+                   ${disableUnlockForManager ? 'disabled title="Hệ thống đang bật Master Lock — chỉ Admin mới có thể mở khóa"' : ""}>
              ${isLocked ? "🔒 Mở khóa" : "🔓 Khóa lại"}
            </button>`
         : "";
@@ -266,22 +303,41 @@ window.TeachersModule = {
     const res = await window.GasApi.call("getMasterLockStatus", {});
     if (res && res.success) {
       this.updateMasterLockUI(res.isLocked);
+      return this.globalIsMasterLocked;
     }
+    return this.globalIsMasterLocked;
   },
 
-  updateMasterLockUI(isLocked) {
-    this.globalIsMasterLocked = Boolean(isLocked);
+  updateMasterLockUI(rawIsLocked) {
+    const isLocked = this.parseBool(rawIsLocked);
+    const changed = this.globalIsMasterLocked !== isLocked;
+    this.globalIsMasterLocked = isLocked;
+
     const masterBtn = document.getElementById("btnMasterLock");
+    const masterBanner = document.getElementById("masterLockBanner");
     const user = window.AuthModule.currentUser || {};
 
-    if (!masterBtn) return;
-    if (user.isAdmin) {
-      masterBtn.hidden = false;
-      masterBtn.textContent = isLocked ? "🔒 HỆ THỐNG ĐANG KHÓA (Master)" : "🔓 HỆ THỐNG MỞ (Master)";
-      masterBtn.classList.toggle("is-locked", Boolean(isLocked));
-      masterBtn.classList.toggle("is-unlocked", !isLocked);
-    } else {
-      masterBtn.hidden = true;
+    if (masterBanner) {
+      masterBanner.hidden = !isLocked;
+    }
+
+    if (masterBtn) {
+      if (user.isAdmin) {
+        masterBtn.hidden = false;
+        masterBtn.textContent = isLocked ? "🔒 HỆ THỐNG ĐANG KHÓA (Master)" : "🔓 HỆ THỐNG MỞ (Master)";
+        masterBtn.classList.toggle("is-locked", isLocked);
+        masterBtn.classList.toggle("is-unlocked", !isLocked);
+      } else {
+        masterBtn.hidden = true;
+      }
+    }
+
+    if (changed && this.allTeachers.length > 0) {
+      this.filterTeachers();
+    }
+
+    if (window.DetailsModule && typeof window.DetailsModule.syncLockStateFromGlobal === "function") {
+      window.DetailsModule.syncLockStateFromGlobal();
     }
   },
 
@@ -310,8 +366,9 @@ window.TeachersModule = {
 
     if (res && res.success) {
       window.AppUtils.toast(res.message || "Đã cập nhật trạng thái khóa hệ thống!", "success");
-      this.updateMasterLockUI(res.isLocked);
-      this.reloadTeachersList();
+      const effectiveNext = res.isLocked !== undefined ? this.parseBool(res.isLocked) : nextState;
+      this.updateMasterLockUI(effectiveNext);
+      await this.reloadTeachersList();
     } else {
       window.AppUtils.toast("Lỗi: " + (res ? res.message : "Thao tác thất bại!"), "error");
       this.updateMasterLockUI(this.globalIsMasterLocked);
@@ -323,6 +380,11 @@ window.TeachersModule = {
     const isCurrentlyLocked = btnEl.dataset.locked === "true";
     const newLockStatus = !isCurrentlyLocked;
     const user = window.AuthModule.currentUser || {};
+
+    if (this.globalIsMasterLocked && !user.isAdmin) {
+      window.AppUtils.toast("Admin đã khóa toàn bộ hệ thống (Master Lock)! Bạn không thể thay đổi khóa cá nhân.", "warning");
+      return;
+    }
 
     if (this.globalIsMasterLocked && isCurrentlyLocked && !user.isAdmin) {
       window.AppUtils.toast("Admin đã khóa toàn bộ hệ thống! Bạn không thể mở khóa cá nhân.", "warning");
@@ -343,12 +405,16 @@ window.TeachersModule = {
       window.AppUtils.toast(res ? res.message : "Cập nhật khóa thất bại!", "error");
       this.setLockBtnState(btnEl, isCurrentlyLocked);
     } else {
-      const target = this.allTeachers.find(t => String(t.maGV) === String(maGV));
-      if (target) target.isLocked = newLockStatus;
+      const confirmedLock = res.isLocked !== undefined ? this.parseBool(res.isLocked) : newLockStatus;
+      const target = this.allTeachers.find(t => String(t.maGV).toUpperCase() === String(maGV).toUpperCase());
+      if (target) target.isLocked = confirmedLock;
       this.updateKpiStrip(this.filteredTeachers);
       this.renderTeachersGrid(this.filteredTeachers);
+      if (window.DetailsModule && typeof window.DetailsModule.syncLockStateFromGlobal === "function") {
+        window.DetailsModule.syncLockStateFromGlobal();
+      }
       window.AppUtils.toast(
-        newLockStatus ? `Đã khóa bảng kê GV ${maGV}.` : `Đã mở khóa bảng kê GV ${maGV}.`,
+        confirmedLock ? `Đã khóa bảng kê GV ${maGV}.` : `Đã mở khóa bảng kê GV ${maGV}.`,
         "success",
         2400
       );

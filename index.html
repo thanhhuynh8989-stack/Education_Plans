@@ -8,8 +8,8 @@
   <meta name="description" content="Hệ thống Quản lý & Thống kê Kế hoạch Khối lượng Đào tạo Đại học Duy Tân (Mẫu KL 01a – KL 04)">
   <title>Hệ Thống Quản Lý Khối Lượng Giảng Dạy - DTU</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%231a56db'/%3E%3Ctext x='50%25' y='54%25' dominant-baseline='middle' text-anchor='middle' font-size='36'%3E%F0%9F%8E%93%3C/text%3E%3C/svg%3E">
-  <link rel="stylesheet" href="css/style.css?v=21">
-  <script defer src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <link rel="stylesheet" href="css/style.css?v=22">
+  <script async src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 </head>
 <body>
 
@@ -87,6 +87,11 @@
     <main class="main-content">
       <!-- TAB 1: DANH SÁCH BẢNG KÊ GIẢNG VIÊN -->
       <section id="tab-teachers" class="tab-panel active" role="tabpanel" aria-labelledby="nav-tab-teachers">
+        <!-- CẢNH BÁO MASTER LOCK TOÀN HỆ THỐNG -->
+        <div id="masterLockBanner" class="master-lock-banner" role="alert" hidden>
+          🔒 <strong>HỆ THỐNG ĐANG KHÓA TOÀN BỘ (MASTER LOCK):</strong> Mọi bảng kê giảng viên hiện ở chế độ chỉ xem, không thể chỉnh sửa hoặc cập nhật cho đến khi Quản trị viên mở khóa.
+        </div>
+
         <!-- KPI TỔNG QUAN -->
         <div id="teachersKpiStrip" class="kpi-grid" aria-label="Thống kê nhanh danh sách giảng viên">
           <div class="kpi-card">
@@ -355,14 +360,14 @@
     </div>
   </dialog>
 
-  <script src="js/config.js?v=20"></script>
-  <script src="js/utils.js?v=20"></script>
-  <script src="js/api.js?v=20"></script>
-  <script src="js/auth-sso.js?v=20"></script>
-  <script src="js/teachers-ui.js?v=20"></script>
-  <script src="js/details-modal.js?v=20"></script>
-  <script src="js/courses-dmhp.js?v=20"></script>
-  <script src="js/reports-upload.js?v=20"></script>
-  <script src="js/main.js?v=20"></script>
+  <script src="js/config.js?v=22"></script>
+  <script src="js/utils.js?v=22"></script>
+  <script src="js/api.js?v=22"></script>
+  <script src="js/auth-sso.js?v=22"></script>
+  <script src="js/teachers-ui.js?v=22"></script>
+  <script src="js/details-modal.js?v=22"></script>
+  <script src="js/courses-dmhp.js?v=22"></script>
+  <script src="js/reports-upload.js?v=22"></script>
+  <script src="js/main.js?v=22"></script>
 </body>
 </html>
