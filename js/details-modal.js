@@ -22,6 +22,10 @@ window.DetailsModule = {
     v5: [],
     v6: []
   },
+  initialTkbSnapshot: {
+    v1: [],
+    v2: []
+  },
   currentZone: "v1",
   zoneSemesterFilter: "all",
   zoneSearchQuery: "",
@@ -223,6 +227,123 @@ window.DetailsModule = {
     return clean;
   },
 
+  normalizeSemesterForSheet(rawHk) {
+    const raw = String(rawHk ?? "").trim();
+    if (!raw) return "";
+    const semKey = window.AppUtils && typeof window.AppUtils.normalizeSemesterKey === "function"
+      ? window.AppUtils.normalizeSemesterKey(raw)
+      : "";
+    if (semKey === "hkHe") return "HÈ";
+    if (semKey === "hk2") return "2";
+    if (semKey === "hk1") return "1";
+    const upper = raw.toUpperCase();
+    if (upper.includes("HÈ") || upper === "HE" || upper === "3") return "HÈ";
+    if (upper === "2" || upper.includes("II")) return "2";
+    return "1";
+  },
+
+  getTkbClassKey(item) {
+    if (!item || typeof item !== "object") return "";
+    const hk = this.normalizeSemesterForSheet(item.hocKy).toUpperCase();
+    const maChu = String(item.maChu ?? item.maMon ?? "").trim().toUpperCase();
+    const maSo = String(item.maSo ?? item.soHieu ?? "").trim().toUpperCase();
+    const khoiLop = String(item.khoiLop ?? "").trim().toUpperCase();
+    const loaiLop = String(item.loaiLop ?? item.loaiHinh ?? "").trim().toUpperCase();
+    if (!maChu && !maSo) return "";
+    return `${hk}|${maChu}|${maSo}|${khoiLop}|${loaiLop}`;
+  },
+
+  isInTkbCatalog(item) {
+    if (!item || !Array.isArray(this.catalogList) || this.catalogList.length === 0) return false;
+    const targetKey = this.getTkbClassKey(item);
+    if (!targetKey) return false;
+    const maChu = String(item.maChu || "").trim().toUpperCase();
+    const maSo = String(item.maSo || "").trim().toUpperCase();
+    const khoiLop = String(item.khoiLop || "").trim().toUpperCase();
+    return this.catalogList.some(cat => {
+      if (this.getTkbClassKey(cat) === targetKey) return true;
+      return Boolean(
+        maChu && maSo && khoiLop &&
+        String(cat.maChu || "").trim().toUpperCase() === maChu &&
+        String(cat.maSo || "").trim().toUpperCase() === maSo &&
+        String(cat.khoiLop || "").trim().toUpperCase() === khoiLop
+      );
+    });
+  },
+
+  serializeTkbItemSummary(item, zoneKey) {
+    return {
+      key: this.getTkbClassKey(item),
+      hocKy: this.normalizeSemesterForSheet(item.hocKy),
+      maChu: String(item.maChu || "").trim().toUpperCase(),
+      maSo: String(item.maSo || "").trim(),
+      tenMon: String(item.tenMon || "").trim(),
+      khoiLop: String(item.khoiLop || "").trim(),
+      loaiLop: String(item.loaiLop || "").trim().toUpperCase(),
+      soSV: zoneKey === "v1" ? this.parseNum(item.soSV, 0) : this.parseNum(item.soLuong ?? item.soSV, 0),
+      soGio: zoneKey === "v1" ? this.parseNum(item.soGio, 0) : 0,
+      soTinChi: zoneKey === "v2" ? this.parseNum(item.soTinChi ?? item.soTC, 0) : 0,
+      heSoMon: zoneKey === "v1" ? (this.parseNum(item.heSoMon, 1) || 1) : (this.parseNum(item.heSo, 1) || 1)
+    };
+  },
+
+  captureTkbSnapshot() {
+    this.initialTkbSnapshot = {
+      v1: (this.zonesData.v1 || []).map(item => this.serializeTkbItemSummary(item, "v1")),
+      v2: (this.zonesData.v2 || []).map(item => this.serializeTkbItemSummary(item, "v2"))
+    };
+  },
+
+  computeTkbSyncDiff(nextV1 = this.zonesData.v1, nextV2 = this.zonesData.v2) {
+    const diffZone = (origList, currList, zoneKey) => {
+      const origBuckets = new Map();
+      (origList || []).forEach(orig => {
+        if (!orig || !orig.key) return;
+        if (!origBuckets.has(orig.key)) origBuckets.set(orig.key, []);
+        origBuckets.get(orig.key).push(orig);
+      });
+
+      const added = [];
+      const updated = [];
+      const deleted = [];
+
+      (currList || []).forEach(rawItem => {
+        const curr = this.serializeTkbItemSummary(rawItem, zoneKey);
+        if (!curr.key) return;
+        const bucket = origBuckets.get(curr.key);
+        if (bucket && bucket.length > 0) {
+          const prev = bucket.shift();
+          const changed =
+            prev.soSV !== curr.soSV ||
+            prev.soGio !== curr.soGio ||
+            prev.soTinChi !== curr.soTinChi ||
+            Math.abs(prev.heSoMon - curr.heSoMon) > 0.0001;
+          if (changed) {
+            updated.push({ ...curr, previous: prev });
+          }
+        } else {
+          added.push(curr);
+        }
+      });
+
+      origBuckets.forEach(remaining => {
+        remaining.forEach(prev => deleted.push(prev));
+      });
+
+      return { added, updated, deleted };
+    };
+
+    const v1 = diffZone(this.initialTkbSnapshot.v1, nextV1, "v1");
+    const v2 = diffZone(this.initialTkbSnapshot.v2, nextV2, "v2");
+    return {
+      v1,
+      v2,
+      totalAdded: v1.added.length + v2.added.length,
+      totalUpdated: v1.updated.length + v2.updated.length,
+      totalDeleted: v1.deleted.length + v2.deleted.length
+    };
+  },
+
   normalizeIncomingItem(raw, zoneKey) {
     if (!raw || typeof raw !== "object") return null;
 
@@ -231,7 +352,7 @@ window.DetailsModule = {
     const tenMon = String(raw.tenMon ?? raw.tenHocPhan ?? raw.noiDung ?? "").trim();
     const khoiLop = String(raw.khoiLop ?? "").trim();
     const loaiLop = String(raw.loaiLop ?? raw.loaiHinh ?? "").trim();
-    const hocKy = String(raw.hocKy ?? "").trim();
+    const hocKy = this.normalizeSemesterForSheet(raw.hocKy);
 
     if (zoneKey === "v1") {
       const soSV = this.parseNum(raw.soSV ?? raw.soSinhVien, 0);
@@ -533,6 +654,7 @@ window.DetailsModule = {
         v6: this.buildDefaultV6Items(zones.v6 || zones.v8 || [])
       };
       this.classes = this.zonesData.v1;
+      this.captureTkbSnapshot();
 
       this.fileUrl = res.fileUrl || (this.currentTeacherInfo && this.currentTeacherInfo.fileUrl) || "";
       this.sourceType = res.sourceType || (this.fileUrl ? "FILE_THONG_KE_COT_T" : "TKB_MASTER");
@@ -746,13 +868,22 @@ window.DetailsModule = {
       ? `Nguồn: ${this.sourceFileName}`
       : `Nguồn: TKB Master`;
 
+    const diff = this.hasUnsavedChanges ? this.computeTkbSyncDiff() : null;
+    const diffParts = [];
+    if (diff) {
+      if (diff.totalAdded > 0) diffParts.push(`+${diff.totalAdded} thêm TKB`);
+      if (diff.totalUpdated > 0) diffParts.push(`~${diff.totalUpdated} sửa TKB`);
+      if (diff.totalDeleted > 0) diffParts.push(`-${diff.totalDeleted} gỡ TKB`);
+    }
+    const diffBadge = diffParts.length > 0 ? ` • Đồng bộ V1/V2: ${diffParts.join(", ")}` : "";
+
     const lockNotice = this.isLocked
       ? (this.isMasterLocked
         ? "🔒 HỆ THỐNG ĐANG KHÓA TOÀN BỘ (MASTER LOCK — Chỉ xem)"
         : "🔒 BẢNG KÊ ĐANG BỊ KHÓA CÁ NHÂN (Chỉ xem)")
       : (this.hasUnsavedChanges ? "● Có thay đổi chưa lưu — bấm CẬP NHẬT để lưu" : "Chỉnh sửa trực tiếp và bấm CẬP NHẬT để lưu");
 
-    subEl.textContent = `${lockNotice} • ${sourceBadge}`;
+    subEl.textContent = `${lockNotice}${diffBadge} • ${sourceBadge}`;
   },
 
   // --------------------------------------------------------------------------
@@ -1502,7 +1633,7 @@ window.DetailsModule = {
     const tenMon = (document.getElementById("newZ_tenMon")?.value || "").trim();
     const khoiLop = (document.getElementById("newZ_khoiLop")?.value || "").trim();
     const loaiLop = (document.getElementById("newZ_loaiLop")?.value || "").trim().toUpperCase();
-    const hocKy = (document.getElementById("newZ_hocKy")?.value || "1").trim();
+    const hocKy = this.normalizeSemesterForSheet(document.getElementById("newZ_hocKy")?.value || "1") || "1";
     const soTinChi = this.parseNum(document.getElementById("newZ_soTinChi")?.value, 0);
 
     if (this.currentZone === "v1") {
@@ -1511,9 +1642,13 @@ window.DetailsModule = {
       const heSoMon = this.parseNum(document.getElementById("newZ_heSoMon")?.value, 1) || 1;
       const soGio = this.parseNum(document.getElementById("newZ_soGio")?.value, 0);
 
+      const candidate = { maChu, maSo, tenMon, khoiLop, loaiLop, hocKy };
+      const inCatalog = this.isInTkbCatalog(candidate);
       const newItem = this.normalizeIncomingItem({
         maChu, maSo, tenMon, khoiLop, loaiLop, hocKy, soTinChi,
-        soSV, heSoLop, heSoMon, soGio, syncStatus: "MATCHED_TKB", _edited: true
+        soSV, heSoLop, heSoMon, soGio,
+        syncStatus: inCatalog ? "MATCHED_TKB" : "NOT_IN_TKB",
+        _edited: true
       }, "v1");
 
       if (!this.isMeaningfulRow(newItem)) {
@@ -1525,7 +1660,12 @@ window.DetailsModule = {
       this.zoneSemesterFilter = "all";
       this.enableSaveBtn();
       this.renderCurrentZone();
-      window.AppUtils.toast(`Đã thêm ${maChu}${maSo || ""} vào Vùng 1 (nhớ bấm CẬP NHẬT để lưu).`, "success");
+      window.AppUtils.toast(
+        inCatalog
+          ? `Đã thêm ${maChu}${maSo || ""} vào Vùng 1 (khớp TKB — bấm CẬP NHẬT để lưu & đồng bộ TKB).`
+          : `Đã thêm ${maChu}${maSo || ""} vào Vùng 1 (lớp ngoài danh mục TKB hiện tại — bấm CẬP NHẬT để lưu).`,
+        "success"
+      );
       return;
     }
 
@@ -1536,11 +1676,15 @@ window.DetailsModule = {
     const donViTinh = (document.getElementById("newZ_donViTinh")?.value || defaultUnit).trim();
     const lanThi = (document.getElementById("newZ_lanThi")?.value || "1").trim() || "1";
 
+    const v2SyncStatus = this.currentZone === "v2"
+      ? (this.isInTkbCatalog({ maChu, maSo, tenMon, khoiLop, loaiLop, hocKy }) ? "MATCHED_TKB" : "NOT_IN_TKB")
+      : undefined;
+
     const newItem = this.normalizeIncomingItem({
       maChu, maSo, tenMon, khoiLop, loaiLop, hocKy, soTinChi, lanThi,
       donViTinh, soLuong, soLuongHD: soLuong, soBaiCham: soLuong, soDe: soLuong,
       heSo, quyChuan: this.roundNum(soLuong * heSo, 2),
-      syncStatus: this.currentZone === "v2" ? "MATCHED_TKB" : undefined,
+      syncStatus: v2SyncStatus,
       _edited: true
     }, this.currentZone);
 
@@ -1560,7 +1704,12 @@ window.DetailsModule = {
     if (this.isLocked || ["v5", "v6"].includes(this.currentZone)) return;
     const item = this.zonesData[this.currentZone][origIdx];
     const label = item ? `${item.maChu || ""}${item.maSo || ""} ${item.tenMon || ""}`.trim() : `#${origIdx + 1}`;
-    if (!confirm(`Xóa dòng "${label}" khỏi bảng kê?`)) return;
+    const isTkbZone = this.currentZone === "v1" || this.currentZone === "v2";
+    const zoneLabel = this.currentZone === "v1" ? "Vùng 1" : (this.currentZone === "v2" ? "Vùng 2" : "bảng kê");
+    const confirmMsg = isTkbZone
+      ? `Xóa lớp "${label}" khỏi ${zoneLabel}?\n\nLưu ý: Sau khi bấm CẬP NHẬT, lớp này sẽ bị xóa khỏi bảng kê cá nhân và gỡ mã Giảng viên khỏi sheet TKB nguồn (không xóa dòng gốc trên TKB).`
+      : `Xóa dòng "${label}" khỏi bảng kê?`;
+    if (!confirm(confirmMsg)) return;
 
     this.zonesData[this.currentZone].splice(origIdx, 1);
     if (this.currentZone === "v1") this.classes = this.zonesData.v1;
@@ -1651,9 +1800,28 @@ window.DetailsModule = {
         v6: normV6
       };
 
+      const breakdown = this.calcKl01Breakdown();
+      const tkbSyncChanges = this.computeTkbSyncDiff(normalizedZones.v1, normalizedZones.v2);
+      const currentUser = (window.AuthModule && window.AuthModule.currentUser) || {};
+
       const res = await window.GasApi.call("saveTeacherDetails", {
         maGV: this.currentMaGV,
+        hoTen: this.currentHoTen,
         fileUrl: this.fileUrl,
+        requesterMaGV: currentUser.maGV || this.currentMaGV,
+        isAdmin: Boolean(currentUser.isAdmin),
+        isManager: Boolean(currentUser.isManager),
+        totalQuyChuan: breakdown.grandTotal,
+        kl01Breakdown: {
+          hk1: breakdown.hk1,
+          hk2: breakdown.hk2,
+          hkHe: breakdown.hkHe,
+          teachingTotal: breakdown.teachingTotal,
+          nckhTotal: breakdown.nckhTotal,
+          grandTotal: breakdown.grandTotal
+        },
+        syncToTkb: true,
+        tkbSyncChanges,
         classes: normalizedZones.v1,
         zones: normalizedZones
       });
@@ -1675,13 +1843,39 @@ window.DetailsModule = {
       });
 
       this.hasUnsavedChanges = false;
+      this.captureTkbSnapshot();
       this.setSaveButtonState(false);
-      window.AppUtils.toast(res.message || "Đã lưu bảng kê thành công!", "success");
+
+      // Cập nhật ngay Tổng giờ quy chuẩn (cột Q DS_GV) trên giao diện từ giá trị thực tế backend trả về
+      const returnedHours = res.gioQuyChuan ?? res.totalQuyChuan ?? res.data?.gioQuyChuan;
+      const effectiveHours = (returnedHours !== undefined && returnedHours !== null && returnedHours !== "")
+        ? this.roundNum(this.parseNum(returnedHours, breakdown.grandTotal), 2)
+        : breakdown.grandTotal;
+
+      if (this.currentTeacherInfo) {
+        this.currentTeacherInfo.gioQuyChuan = effectiveHours;
+      }
+      if (window.TeachersModule && Array.isArray(window.TeachersModule.allTeachers)) {
+        const idx = window.TeachersModule.allTeachers.findIndex(
+          t => String(t.maGV).toUpperCase() === String(this.currentMaGV).toUpperCase()
+        );
+        if (idx !== -1) {
+          window.TeachersModule.allTeachers[idx] = {
+            ...window.TeachersModule.allTeachers[idx],
+            gioQuyChuan: effectiveHours
+          };
+          window.TeachersModule.filterTeachers();
+        }
+      }
+
+      const tkbNote = res.tkbSyncSummary ? ` • ${res.tkbSyncSummary}` : "";
+      const baseMsg = res.message || `Đã lưu bảng kê thành công (Tổng: ${effectiveHours.toFixed(2)} giờ QC)!`;
+      window.AppUtils.toast(`${baseMsg}${tkbNote}`, "success", 5000);
 
       this.renderCurrentZone();
 
       if (window.TeachersModule && typeof window.TeachersModule.reloadTeachersList === "function") {
-        window.TeachersModule.reloadTeachersList();
+        await window.TeachersModule.reloadTeachersList();
       }
     } catch (err) {
       console.error("❌ [LỖI LƯU BẢNG KÊ]:", err);
