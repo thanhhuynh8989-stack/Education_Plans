@@ -79,7 +79,7 @@ window.DetailsModule = {
         loaiLop: String(r[10] ?? "").trim(),
         soSV: this.parseNum(r[18], 0),
         soGio: this.parseNum(r[19], 0),
-        heSoLop: 1,
+        heSoLop: window.AppUtils ? window.AppUtils.calcClassSizeFactor(r[18]) : 1,
         heSoMon: 1
       };
     }
@@ -92,11 +92,8 @@ window.DetailsModule = {
     const hocKy = String(r.hocKy ?? r.HocKy ?? r.hk ?? r.B ?? "").trim();
 
     if (!maChu && !maSo && !tenMon) return null;
-    const soSV = this.parseNum(r.soSV ?? r.soSinhVien, 0);
-    const heSoLopRaw = this.parseNum(r.heSoLop, 0);
-    const heSoLop = heSoLopRaw > 0
-      ? heSoLopRaw
-      : (window.AppUtils ? window.AppUtils.suggestClassSizeFactor(soSV) : 1);
+    const soSV = this.parseNum(r.soSV ?? r.soSinhVien ?? r.Z, 0);
+    const heSoLop = window.AppUtils ? window.AppUtils.calcClassSizeFactor(soSV) : 1;
 
     return {
       maChu,
@@ -236,7 +233,8 @@ window.DetailsModule = {
 
     if (zoneKey === "v1") {
       const soSV = this.parseNum(raw.soSV ?? raw.soSinhVien, 0);
-      const heSoLop = this.parseNum(raw.heSoLop, 1) || 1;
+      const formulaHsl = window.AppUtils ? window.AppUtils.calcClassSizeFactor(soSV) : 1;
+      const heSoLop = soSV > 0 ? formulaHsl : (this.parseNum(raw.heSoLop, 1) || 1);
       const heSoMon = this.parseNum(raw.heSoMon, 1) || 1;
       const soGio = this.parseNum(raw.soGio ?? raw.soGioGiangDay ?? raw.gioGiang, 0);
       const calcQc = this.roundNum(soGio * heSoLop * heSoMon, 2);
@@ -625,8 +623,8 @@ window.DetailsModule = {
             <input type="number" step="1" min="0" id="newZ_soSV" value="0" class="field-input" oninput="window.DetailsModule.onNewZoneSoSvInput()" />
           </div>
           <div>
-            <label class="field-label" for="newZ_heSoLop">Hệ số lớp</label>
-            <input type="number" step="0.05" min="0.1" id="newZ_heSoLop" value="1" class="field-input" />
+            <label class="field-label" for="newZ_heSoLop">Hệ số lớp (công thức)</label>
+            <input type="text" id="newZ_heSoLop" value="1.00" readonly disabled tabindex="-1" class="field-input field-formula" title="Tự động tính theo công thức HLOOKUP(Số SV, hs!$A$1:$I$2, 2, 1)" />
           </div>
           <div>
             <label class="field-label" for="newZ_heSoMon">Hệ số môn</label>
@@ -786,7 +784,7 @@ window.DetailsModule = {
     const sv = this.parseNum(document.getElementById("newZ_soSV")?.value, 0);
     const hslEl = document.getElementById("newZ_heSoLop");
     if (hslEl && window.AppUtils) {
-      hslEl.value = window.AppUtils.suggestClassSizeFactor(sv);
+      hslEl.value = window.AppUtils.calcClassSizeFactor(sv).toFixed(2);
     }
   },
 
@@ -890,7 +888,7 @@ window.DetailsModule = {
       const soGioEl = document.getElementById("newZ_soGio");
       if (soSvEl) soSvEl.value = Number(hit.soSV || 0);
       if (hsMonEl) hsMonEl.value = Number(hit.heSoMon || 1);
-      if (hsLopEl) hsLopEl.value = Number(hit.heSoLop || 1);
+      if (hsLopEl) hsLopEl.value = (window.AppUtils ? window.AppUtils.calcClassSizeFactor(hit.soSV) : 1).toFixed(2);
       if (soGioEl) soGioEl.value = Number(hit.soGio || 0);
     } else if (this.currentZone === "v2" || this.currentZone === "v3") {
       const soLuongEl = document.getElementById("newZ_soLuong");
@@ -1059,23 +1057,12 @@ window.DetailsModule = {
       `;
 
       let rowInputsHtml = "";
-      let hintHtml = "";
 
       if (this.currentZone === "v1") {
         const svNum = this.parseNum(c.soSV, 0);
-        const hslNum = this.parseNum(c.heSoLop, 1) || 1;
-        const suggestedHsl = window.AppUtils ? window.AppUtils.suggestClassSizeFactor(svNum) : 1;
-
-        if (!this.isLocked && svNum > 60 && Math.abs(suggestedHsl - hslNum) >= 0.001) {
-          hintHtml = `
-            <div class="factor-hint-row">
-              <span>💡 Lớp đông (${svNum} SV) — gợi ý Hệ số lớp theo QĐ 2067A: <strong>${suggestedHsl.toFixed(2)}</strong></span>
-              <button type="button" class="btn-link-apply" onclick="window.DetailsModule.applySuggestedClassFactor(${origIdx}, ${suggestedHsl})">
-                Áp dụng ${suggestedHsl.toFixed(2)}
-              </button>
-            </div>
-          `;
-        }
+        const hslNum = svNum > 0 && window.AppUtils
+          ? window.AppUtils.calcClassSizeFactor(svNum)
+          : (this.parseNum(c.heSoLop, 1) || 1);
 
         rowInputsHtml = `
           <div class="field-grid-4">
@@ -1084,8 +1071,8 @@ window.DetailsModule = {
               <input type="number" step="1" min="0" class="cls-field field-input" data-field="soSV" data-type="number" value="${svNum}" ${disabledAttr} />
             </div>
             <div>
-              <label class="field-label">Hệ số lớp</label>
-              <input type="number" step="0.05" min="0.1" class="cls-field field-input" data-field="heSoLop" data-type="number" value="${hslNum}" ${disabledAttr} />
+              <label class="field-label">Hệ số lớp (công thức)</label>
+              <input type="text" class="field-input field-formula v1-heso-lop-display" value="${hslNum.toFixed(2)}" readonly disabled tabindex="-1" title="Tự động tính theo công thức HLOOKUP(Số SV, hs!$A$1:$I$2, 2, 1) — không chỉnh sửa thủ công" />
             </div>
             <div>
               <label class="field-label">Hệ số môn</label>
@@ -1096,7 +1083,6 @@ window.DetailsModule = {
               <input type="number" step="0.5" min="0" class="cls-field field-input" data-field="soGio" data-type="number" value="${this.parseNum(c.soGio, 0)}" ${disabledAttr} />
             </div>
           </div>
-          ${hintHtml}
         `;
       } else if (this.currentZone === "v2") {
         const dvtVal = this.normalizeV2Unit(c.donViTinh);
@@ -1206,18 +1192,6 @@ window.DetailsModule = {
     }
   },
 
-  applySuggestedClassFactor(origIdx, suggestedVal) {
-    if (this.isLocked || this.currentZone !== "v1") return;
-    const row = this.zonesData.v1[origIdx];
-    if (!row) return;
-    row._edited = true;
-    row.heSoLop = suggestedVal;
-    row.heSo = this.roundNum(suggestedVal * (this.parseNum(row.heSoMon, 1) || 1), 4);
-    row.quyChuan = this.calcRowQuyChuan(row, "v1");
-    this.enableSaveBtn();
-    this.renderCurrentZone();
-  },
-
   renderZone5Cards(items) {
     const disabledAttr = this.isLocked ? "disabled" : "";
     return items.map((c, idx) => {
@@ -1297,7 +1271,12 @@ window.DetailsModule = {
         row._edited = true;
         row[field] = val;
 
-        if (this.currentZone === "v2") {
+        if (this.currentZone === "v1" && field === "soSV") {
+          const newHsl = window.AppUtils ? window.AppUtils.calcClassSizeFactor(val) : 1;
+          row.heSoLop = newHsl;
+          const hslDisplay = card.querySelector(".v1-heso-lop-display");
+          if (hslDisplay) hslDisplay.value = newHsl.toFixed(2);
+        } else if (this.currentZone === "v2") {
           if (field === "soLuong") {
             row.soLuongHD = val; row.soSV = val; row.soGio = val;
           } else if (field === "soTinChi") {
@@ -1364,7 +1343,7 @@ window.DetailsModule = {
 
     if (this.currentZone === "v1") {
       const soSV = this.parseNum(document.getElementById("newZ_soSV")?.value, 0);
-      const heSoLop = this.parseNum(document.getElementById("newZ_heSoLop")?.value, 1) || 1;
+      const heSoLop = window.AppUtils ? window.AppUtils.calcClassSizeFactor(soSV) : 1;
       const heSoMon = this.parseNum(document.getElementById("newZ_heSoMon")?.value, 1) || 1;
       const soGio = this.parseNum(document.getElementById("newZ_soGio")?.value, 0);
 

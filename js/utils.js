@@ -100,17 +100,40 @@ window.AppUtils = {
   },
 
   /**
-   * Gợi ý hệ số lớp theo quy mô SV (tham chiếu QĐ 2067A/QĐ-ĐHDT).
-   * Không tự ghi đè giá trị đã lưu từ server trừ khi người dùng chọn áp dụng.
+   * Bảng tra Hệ số lớp chính thức theo sheet hs!$A$1:$I$2 trong file MASTER:
+   * =IF(ISBLANK($I), "", HLOOKUP($I, hs!$A$1:$I$2, 2, 1))
    */
-  suggestClassSizeFactor(soSV) {
+  CLASS_SIZE_TABLE: [
+    [1, 1.0],
+    [61, 1.05],
+    [76, 1.1],
+    [91, 1.15],
+    [106, 1.2],
+    [121, 1.25],
+    [141, 1.3],
+    [161, 1.35],
+    [181, 1.4]
+  ],
+
+  /**
+   * Tính Hệ số lớp tự động từ Số sinh viên theo đúng công thức HLOOKUP(soSV, hs!$A$1:$I$2, 2, 1).
+   */
+  calcClassSizeFactor(soSV) {
     const n = this.parseNumber(soSV, 0);
-    if (n <= 60) return 1.0;
-    if (n <= 80) return 1.05;
-    if (n <= 95) return 1.1;
-    if (n <= 115) return 1.15;
-    if (n <= 135) return 1.2;
-    return 1.25;
+    if (n <= 0) return 1.0;
+    let factor = 1.0;
+    for (let i = 0; i < this.CLASS_SIZE_TABLE.length; i++) {
+      if (n >= this.CLASS_SIZE_TABLE[i][0]) {
+        factor = this.CLASS_SIZE_TABLE[i][1];
+      } else {
+        break;
+      }
+    }
+    return factor;
+  },
+
+  suggestClassSizeFactor(soSV) {
+    return this.calcClassSizeFactor(soSV);
   },
 
   /**

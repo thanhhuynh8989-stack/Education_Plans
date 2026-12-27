@@ -1264,6 +1264,15 @@ dialog.app-dialog::backdrop {
   color: var(--text-muted);
 }
 
+.field-input.field-formula {
+  background: #f1f5f9;
+  color: var(--teal);
+  font-weight: 700;
+  border-style: dashed;
+  cursor: not-allowed;
+  font-variant-numeric: tabular-nums;
+}
+
 .inline-add-footer {
   display: flex;
   justify-content: flex-end;

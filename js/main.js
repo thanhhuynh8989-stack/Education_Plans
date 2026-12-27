@@ -3,6 +3,13 @@
 // ============================================================================
 window.AppMain = {
   switchTab(tabId) {
+    const user = (window.AuthModule && window.AuthModule.currentUser) || {};
+    if (tabId === "tab-upload" && !user.isAdmin) {
+      tabId = "tab-teachers";
+    } else if ((tabId === "tab-classes" || tabId === "tab-dmhp") && !(user.isAdmin || user.isManager)) {
+      tabId = "tab-teachers";
+    }
+
     document.querySelectorAll(".tab-btn").forEach(btn => {
       const isActive = btn.getAttribute("data-tab") === tabId;
       btn.classList.toggle("active", isActive);
