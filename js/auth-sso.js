@@ -42,6 +42,29 @@ window.AuthModule = {
     }
   },
 
+  togglePasswordVisibility() {
+    const passInput = document.getElementById("loginPass");
+    const toggleBtn = document.getElementById("btnTogglePass");
+    if (!passInput || !toggleBtn) return;
+    const isPassword = passInput.type === "password";
+    passInput.type = isPassword ? "text" : "password";
+    toggleBtn.textContent = isPassword ? "🙈" : "👁️";
+    toggleBtn.setAttribute("aria-label", isPassword ? "Ẩn mật khẩu" : "Hiện mật khẩu");
+  },
+
+  _resolveParentTargetOrigin() {
+    const allowed = (window.APP_CONFIG && window.APP_CONFIG.ALLOWED_PARENT_ORIGINS) || [];
+    if (document.referrer) {
+      try {
+        const refOrigin = new URL(document.referrer).origin;
+        if (allowed.includes(refOrigin)) return refOrigin;
+      } catch (_) {
+        // Bỏ qua referrer không hợp lệ
+      }
+    }
+    return "*";
+  },
+
   async init() {
     if (this._initialized) return;
     this._initialized = true;
@@ -112,13 +135,13 @@ window.AuthModule = {
     // 4. Nếu nằm trong iframe của SET@DTU, phát tín hiệu xin thông tin SSO
     if (window.self !== window.top) {
       const btnBack = document.getElementById("btnBackToSetDtu");
-      if (btnBack) btnBack.style.display = "inline-block";
-      window.parent.postMessage({ type: "KLGD_IFRAME_READY" }, "*");
+      if (btnBack) btnBack.hidden = false;
+      window.parent.postMessage({ type: "KLGD_IFRAME_READY" }, this._resolveParentTargetOrigin());
     } else {
       const ssoBox = document.getElementById("ssoLoadingBox");
       const loginForm = document.getElementById("loginForm");
-      if (ssoBox) ssoBox.style.display = "none";
-      if (loginForm) loginForm.style.display = "block";
+      if (ssoBox) ssoBox.hidden = true;
+      if (loginForm) loginForm.hidden = false;
     }
   },
 
@@ -131,9 +154,9 @@ window.AuthModule = {
     const loginForm = document.getElementById("loginForm");
     const errBox = document.getElementById("loginErrorMsg");
 
-    if (ssoBox) ssoBox.style.display = "block";
-    if (loginForm) loginForm.style.display = "none";
-    if (errBox) errBox.innerText = "";
+    if (ssoBox) ssoBox.hidden = false;
+    if (loginForm) loginForm.hidden = true;
+    if (errBox) errBox.textContent = "";
 
     try {
       const res = await window.GasApi.call("loginSSO", {
@@ -145,17 +168,17 @@ window.AuthModule = {
       if (res && res.success && res.token && res.user) {
         this.onLoginSuccess(res.user, res.token);
       } else {
-        if (ssoBox) ssoBox.style.display = "none";
-        if (loginForm) loginForm.style.display = "block";
+        if (ssoBox) ssoBox.hidden = true;
+        if (loginForm) loginForm.hidden = false;
         if (errBox) {
-          errBox.innerText = "❌ " + (res ? res.message : "Xác thực SSO thất bại. Vui lòng đăng nhập thủ công.");
+          errBox.textContent = "❌ " + (res ? res.message : "Xác thực SSO thất bại. Vui lòng đăng nhập thủ công.");
         }
       }
     } catch (e) {
-      if (ssoBox) ssoBox.style.display = "none";
-      if (loginForm) loginForm.style.display = "block";
+      if (ssoBox) ssoBox.hidden = true;
+      if (loginForm) loginForm.hidden = false;
       if (errBox) {
-        errBox.innerText = "❌ Lỗi kết nối SSO: " + e.message;
+        errBox.textContent = "❌ Lỗi kết nối SSO: " + e.message;
       }
     } finally {
       this._ssoInProgress = false;
@@ -176,35 +199,35 @@ window.AuthModule = {
     const p = pEl ? pEl.value.trim() : "";
 
     if (!u || !p) {
-      if (errBox) errBox.innerText = "⚠️ Vui lòng nhập đầy đủ Mã Giảng Viên và Mật khẩu!";
+      if (errBox) errBox.textContent = "⚠️ Vui lòng nhập đầy đủ Mã Giảng Viên và Mật khẩu!";
       return;
     }
 
     if (btn) {
       btn.disabled = true;
-      btn.innerText = "⏳ Đang xác thực...";
+      btn.textContent = "⏳ Đang xác thực...";
     }
-    if (errBox) errBox.innerText = "";
+    if (errBox) errBox.textContent = "";
 
     try {
       const res = await window.GasApi.call("loginManual", { maGV: u, password: p });
 
       if (btn) {
         btn.disabled = false;
-        btn.innerText = "🔐 ĐĂNG NHẬP";
+        btn.textContent = "🔐 ĐĂNG NHẬP";
       }
 
       if (res && res.success && res.token && res.user) {
         this.onLoginSuccess(res.user, res.token);
       } else {
-        if (errBox) errBox.innerText = "❌ " + (res ? res.message : "Đăng nhập thất bại!");
+        if (errBox) errBox.textContent = "❌ " + (res ? res.message : "Đăng nhập thất bại!");
       }
     } catch (e) {
       if (btn) {
         btn.disabled = false;
-        btn.innerText = "🔐 ĐĂNG NHẬP";
+        btn.textContent = "🔐 ĐĂNG NHẬP";
       }
-      if (errBox) errBox.innerText = "❌ Lỗi kết nối máy chủ: " + e.message;
+      if (errBox) errBox.textContent = "❌ Lỗi kết nối máy chủ: " + e.message;
     }
   },
 
@@ -229,21 +252,25 @@ window.AuthModule = {
 
     const overlay = document.getElementById("loginOverlay");
     const main = document.getElementById("mainContainer");
-    if (overlay) overlay.style.display = "none";
-    if (main) main.style.display = "block";
+    if (overlay) overlay.hidden = true;
+    if (main) main.hidden = false;
 
     const roleLabel = userObj.isAdmin ? "ADMIN" : (userObj.role || "Giảng viên");
     const badge = document.getElementById("userInfoBadge");
     if (badge) {
-      badge.innerText = `👤 ${userObj.hoTen} (${userObj.maGV}) — Vai trò: ${roleLabel}`;
+      badge.textContent = `👤 ${userObj.hoTen} (${userObj.maGV}) — ${roleLabel}`;
     }
 
     document.querySelectorAll(".manager-only").forEach(el => {
-      el.style.display = (userObj.isAdmin || userObj.isManager) ? "" : "none";
+      el.hidden = !(userObj.isAdmin || userObj.isManager);
     });
     document.querySelectorAll(".admin-only").forEach(el => {
-      el.style.display = userObj.isAdmin ? "" : "none";
+      el.hidden = !userObj.isAdmin;
     });
+
+    if (window.AppMain && typeof window.AppMain.switchTab === "function") {
+      window.AppMain.switchTab("tab-teachers");
+    }
 
     if (window.TeachersModule) {
       window.TeachersModule.checkMasterLockOnStartup();
@@ -257,28 +284,59 @@ window.AuthModule = {
 
   backToSetDtu() {
     if (window.self !== window.top) {
-      window.parent.postMessage({ type: "KLGD_CLOSE_IFRAME" }, "*");
+      window.parent.postMessage({ type: "KLGD_CLOSE_IFRAME" }, this._resolveParentTargetOrigin());
     } else if (window.APP_CONFIG && window.APP_CONFIG.SET_DTU_URL) {
       window.location.href = window.APP_CONFIG.SET_DTU_URL;
     }
   },
 
-  logout() {
-    sessionStorage.removeItem(window.APP_CONFIG.STORAGE_TOKEN_KEY);
-    sessionStorage.removeItem(window.APP_CONFIG.STORAGE_USER_KEY);
+  logout(silent = false) {
+    const cfg = window.APP_CONFIG || {};
+    sessionStorage.removeItem(cfg.STORAGE_TOKEN_KEY);
+    sessionStorage.removeItem(cfg.STORAGE_USER_KEY);
+    localStorage.removeItem(cfg.STORAGE_TOKEN_KEY);
+    localStorage.removeItem(cfg.STORAGE_USER_KEY);
+
     window.CURRENT_SESSION_TOKEN = "";
     this.currentUser = null;
     window.currentUser = null;
+
+    // Đóng mọi modal đang mở
+    document.querySelectorAll("dialog[open]").forEach((dlg) => {
+      try { dlg.close(); } catch (_) {}
+    });
+
+    // Dọn cache dữ liệu của phiên trước để tránh rò rỉ giữa các tài khoản
+    if (window.TeachersModule) {
+      window.TeachersModule.allTeachers = [];
+      window.TeachersModule.filteredTeachers = [];
+    }
+    if (window.CoursesModule) {
+      window.CoursesModule.allClasses = [];
+      window.CoursesModule.filteredClasses = [];
+      window.CoursesModule.dmhpMasterData = [];
+      window.CoursesModule.expandedCards.clear();
+    }
+    if (window.DetailsModule) {
+      window.DetailsModule.currentMaGV = null;
+      window.DetailsModule.hasUnsavedChanges = false;
+      window.DetailsModule.catalogList = [];
+    }
+
+    const pEl = document.getElementById("loginPass");
+    const errBox = document.getElementById("loginErrorMsg");
+    if (pEl) pEl.value = "";
+    if (errBox && !silent) errBox.textContent = "";
 
     const main = document.getElementById("mainContainer");
     const overlay = document.getElementById("loginOverlay");
     const loginForm = document.getElementById("loginForm");
     const ssoBox = document.getElementById("ssoLoadingBox");
 
-    if (main) main.style.display = "none";
-    if (overlay) overlay.style.display = "flex";
-    if (loginForm) loginForm.style.display = "block";
-    if (ssoBox) ssoBox.style.display = "none";
+    if (main) main.hidden = true;
+    if (overlay) overlay.hidden = false;
+    if (loginForm) loginForm.hidden = false;
+    if (ssoBox) ssoBox.hidden = true;
   }
 };
 

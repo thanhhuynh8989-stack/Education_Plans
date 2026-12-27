@@ -3,47 +3,53 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <!-- Thêm dòng này để dọn cảnh báo deprecation trên Chrome/Android -->
   <meta name="mobile-web-app-capable" content="yes">
-  <!-- Giữ lại dòng cũ này để vẫn tương thích với iOS Safari -->
   <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="description" content="Hệ thống Quản lý & Thống kê Kế hoạch Khối lượng Đào tạo Đại học Duy Tân (Mẫu KL 01a – KL 04)">
   <title>Hệ Thống Quản Lý Khối Lượng Giảng Dạy - DTU</title>
-  <link rel="stylesheet" href="css/style.css?v=6">
-  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%231a56db'/%3E%3Ctext x='50%25' y='54%25' dominant-baseline='middle' text-anchor='middle' font-size='36'%3E%F0%9F%8E%93%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="css/style.css?v=20">
+  <script defer src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 </head>
 <body>
+
+  <!-- THÔNG BÁO TOAST -->
+  <div id="toastContainer" class="toast-container" aria-live="polite" aria-atomic="false"></div>
 
   <!-- MÀN HÌNH ĐĂNG NHẬP -->
   <div id="loginOverlay" class="login-overlay">
     <div class="login-box">
-      <div class="login-logo">🎓</div>
-      <h2>HỆ THỐNG KHỐI LƯỢNG DTU</h2>
-      <p class="login-subtitle">Đồng bộ dữ liệu đào tạo & SET@DTU</p>
+      <div class="login-logo" aria-hidden="true">🎓</div>
+      <h1 class="login-heading">HỆ THỐNG KHỐI LƯỢNG DTU</h1>
+      <p class="login-subtitle">Đồng bộ dữ liệu đào tạo &amp; SET@DTU (QĐ 2067A/QĐ-ĐHDT)</p>
 
-      <div id="ssoLoadingBox" style="display:none; padding: 16px; background: #e8f0fe; color: #1a73e8; border-radius: 8px; margin-bottom: 16px; font-weight: 600;">
+      <div id="ssoLoadingBox" class="sso-loading-box" hidden role="status">
         ⏳ Đang xác thực đồng bộ từ SET@DTU...
       </div>
 
-      <form id="loginForm">
+      <form id="loginForm" novalidate>
         <div class="form-group">
           <label for="loginMaGV">Mã Giảng Viên / Tài khoản</label>
-          <input type="text" id="loginMaGV" placeholder="Nhập mã giảng viên..." required autocomplete="username">
+          <input type="text" id="loginMaGV" placeholder="VD: 291142027" required autocomplete="username">
         </div>
         <div class="form-group">
           <label for="loginPass">Mật khẩu</label>
-          <input type="password" id="loginPass" placeholder="Nhập mật khẩu..." required autocomplete="current-password">
+          <div class="password-field">
+            <input type="password" id="loginPass" placeholder="Nhập mật khẩu..." required autocomplete="current-password">
+            <button type="button" id="btnTogglePass" class="btn-icon-ghost" aria-label="Hiện mật khẩu" onclick="window.AuthModule.togglePasswordVisibility()">👁️</button>
+          </div>
         </div>
         <button type="submit" id="btnLoginSubmit" class="btn-primary-full">🔐 ĐĂNG NHẬP</button>
       </form>
-      <div id="loginErrorMsg" class="login-error"></div>
+      <div id="loginErrorMsg" class="login-error" role="alert"></div>
     </div>
   </div>
 
   <!-- GIAO DIỆN CHÍNH (SPA) -->
-  <div id="mainContainer" class="main-container" style="display:none;">
+  <div id="mainContainer" class="main-container" hidden>
     <header class="top-navbar">
       <div class="brand-area">
-        <span class="brand-icon">📊</span>
+        <span class="brand-icon" aria-hidden="true">📊</span>
         <div>
           <h1 class="brand-title">QUẢN LÝ KHỐI LƯỢNG GIẢNG DẠY</h1>
           <span class="brand-sub" id="userInfoBadge">Đang tải thông tin...</span>
@@ -51,10 +57,10 @@
       </div>
 
       <div class="nav-actions">
-        <button type="button" id="btnBackToSetDtu" class="btn-info" style="display:none;" onclick="window.AuthModule.backToSetDtu()">
+        <button type="button" id="btnBackToSetDtu" class="btn-info" hidden onclick="window.AuthModule.backToSetDtu()">
           ⬅️ Quay lại SET@DTU
         </button>
-        <button type="button" id="btnMasterLock" class="btn-master-lock" style="display:none;" onclick="window.TeachersModule.handleMasterLockToggle()">
+        <button type="button" id="btnMasterLock" class="btn-master-lock" hidden onclick="window.TeachersModule.handleMasterLockToggle()">
           🔓 HỆ THỐNG MỞ (Master)
         </button>
         <button type="button" id="btnLogout" class="btn-logout" onclick="window.AuthModule.logout()">
@@ -63,32 +69,70 @@
       </div>
     </header>
 
-    <nav class="tab-bar">
-      <button type="button" class="tab-btn active" data-tab="tab-teachers" onclick="window.AppMain.switchTab('tab-teachers')">
+    <nav class="tab-bar" role="tablist" aria-label="Chức năng quản lý khối lượng">
+      <button type="button" id="nav-tab-teachers" role="tab" aria-selected="true" class="tab-btn active" data-tab="tab-teachers" onclick="window.AppMain.switchTab('tab-teachers')">
         👨‍🏫 Bảng kê Giảng viên
       </button>
-      <button type="button" class="tab-btn manager-only" data-tab="tab-classes" style="display:none;" onclick="window.AppMain.switchTab('tab-classes')">
+      <button type="button" id="nav-tab-classes" role="tab" aria-selected="false" class="tab-btn manager-only" data-tab="tab-classes" hidden onclick="window.AppMain.switchTab('tab-classes')">
         📚 Phân công Lớp HP
       </button>
-      <button type="button" class="tab-btn manager-only" data-tab="tab-dmhp" style="display:none;" onclick="window.AppMain.switchTab('tab-dmhp')">
-        ⚙️ Danh mục Học phần & Hệ số
+      <button type="button" id="nav-tab-dmhp" role="tab" aria-selected="false" class="tab-btn manager-only" data-tab="tab-dmhp" hidden onclick="window.AppMain.switchTab('tab-dmhp')">
+        ⚙️ Danh mục Học phần &amp; Hệ số
       </button>
-      <button type="button" class="tab-btn admin-only" data-tab="tab-upload" style="display:none;" onclick="window.AppMain.switchTab('tab-upload')">
+      <button type="button" id="nav-tab-upload" role="tab" aria-selected="false" class="tab-btn admin-only" data-tab="tab-upload" hidden onclick="window.AppMain.switchTab('tab-upload')">
         📤 Đồng bộ TKB Tổng
       </button>
     </nav>
 
     <main class="main-content">
       <!-- TAB 1: DANH SÁCH BẢNG KÊ GIẢNG VIÊN -->
-      <section id="tab-teachers" class="tab-panel active">
+      <section id="tab-teachers" class="tab-panel active" role="tabpanel" aria-labelledby="nav-tab-teachers">
+        <!-- KPI TỔNG QUAN -->
+        <div id="teachersKpiStrip" class="kpi-grid" aria-label="Thống kê nhanh danh sách giảng viên">
+          <div class="kpi-card">
+            <span class="kpi-label">Giảng viên hiển thị</span>
+            <strong class="kpi-value" id="kpiTeacherCount">0</strong>
+            <span class="kpi-sub" id="kpiTeacherTotalSub">Tổng: 0 giảng viên</span>
+          </div>
+          <div class="kpi-card kpi-accent-success">
+            <span class="kpi-label">Tổng giờ quy chuẩn</span>
+            <strong class="kpi-value" id="kpiTotalHours">0.00</strong>
+            <span class="kpi-sub" id="kpiAvgHoursSub">TB: 0.00 giờ/GV</span>
+          </div>
+          <div class="kpi-card kpi-accent-info">
+            <span class="kpi-label">Trạng thái khóa</span>
+            <strong class="kpi-value" id="kpiLockRatio">0 / 0</strong>
+            <span class="kpi-sub">Đã khóa / Đang mở</span>
+          </div>
+          <div class="kpi-card kpi-accent-warn">
+            <span class="kpi-label">Chưa có giờ (0h)</span>
+            <strong class="kpi-value" id="kpiZeroHourCount">0</strong>
+            <span class="kpi-sub">Cần rà soát phân công</span>
+          </div>
+        </div>
+
         <div class="toolbar-card">
           <div class="search-filters">
-            <input type="text" id="teacherSearchInput" placeholder="🔍 Tìm theo Mã GV hoặc Họ tên..." oninput="window.TeachersModule.filterTeachers()">
-            <select id="filterKhoaSelect" onchange="window.TeachersModule.filterTeachers()">
+            <input type="search" id="teacherSearchInput" placeholder="🔍 Tìm Mã GV hoặc Họ tên (không cần dấu)..." aria-label="Tìm kiếm giảng viên">
+            <select id="filterKhoaSelect" aria-label="Lọc theo Khoa">
               <option value="">-- Tất cả Khoa --</option>
             </select>
-            <select id="filterBoMonSelect" onchange="window.TeachersModule.filterTeachers()">
+            <select id="filterBoMonSelect" aria-label="Lọc theo Bộ môn">
               <option value="">-- Tất cả Bộ môn --</option>
+            </select>
+            <select id="filterStatusSelect" aria-label="Lọc theo trạng thái">
+              <option value="">-- Mọi trạng thái --</option>
+              <option value="unlocked">🔓 Đang mở</option>
+              <option value="locked">🔒 Đã khóa</option>
+              <option value="zero">⚠️ Chưa có giờ (0h)</option>
+              <option value="has-hours">✅ Đã có giờ (&gt;0h)</option>
+            </select>
+            <select id="sortTeachersSelect" aria-label="Sắp xếp giảng viên">
+              <option value="default">↕️ Thứ tự mặc định</option>
+              <option value="hours-desc">⏱️ Giờ quy chuẩn: Cao → Thấp</option>
+              <option value="hours-asc">⏱️ Giờ quy chuẩn: Thấp → Cao</option>
+              <option value="name-asc">🔤 Họ tên: A → Z</option>
+              <option value="code-asc">🆔 Mã GV: Tăng dần</option>
             </select>
           </div>
 
@@ -96,11 +140,14 @@
             <button type="button" class="btn-secondary" onclick="window.TeachersModule.reloadTeachersList()">
               🔄 Làm mới
             </button>
-            <button type="button" class="btn-info manager-only" style="display:none;" onclick="window.TeachersModule.startSyncSelectedTeachers()">
+            <button type="button" id="btnBatchSync" class="btn-info manager-only" hidden onclick="window.TeachersModule.startSyncSelectedTeachers()">
               ⚡ Đồng bộ TKB → File cá nhân
             </button>
-            <button type="button" class="btn-success manager-only" style="display:none;" onclick="window.ReportsModule.exportBatchReport()">
+            <button type="button" id="btnBatchStats" class="btn-success manager-only" hidden onclick="window.ReportsModule.exportBatchReport()">
               📊 Thống kê Giờ quy chuẩn
+            </button>
+            <button type="button" class="btn-outline manager-only" hidden onclick="window.ReportsModule.exportFilteredTeachersExcel()">
+              📥 Xuất Excel nhanh
             </button>
             <button type="button" class="btn-outline" onclick="window.ReportsModule.openLatestReportLink()">
               🔗 Mở File Bảng kê cá nhân
@@ -108,12 +155,12 @@
           </div>
         </div>
 
-        <div id="syncProgressContainer" class="progress-card" style="display:none;">
+        <div id="syncProgressContainer" class="progress-card" hidden>
           <div class="progress-header">
             <span id="syncProgressLabel">⏳ Đang đồng bộ dữ liệu...</span>
             <span id="syncProgressPercent">0%</span>
           </div>
-          <div class="progress-track">
+          <div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="syncProgressTrack">
             <div id="syncProgressBar" class="progress-fill" style="width: 0%;"></div>
           </div>
         </div>
@@ -124,146 +171,198 @@
       </section>
 
       <!-- TAB 2: PHÂN CÔNG LỚP HỌC PHẦN -->
-      <section id="tab-classes" class="tab-panel" style="display:none;">
+      <section id="tab-classes" class="tab-panel" role="tabpanel" aria-labelledby="nav-tab-classes" hidden>
         <div class="toolbar-card">
-          <input type="text" id="classSearchInput" placeholder="🔍 Tìm Mã môn, Khối lớp, Mã GV..." oninput="window.CoursesModule.filterClasses()">
-          <button type="button" class="btn-secondary" onclick="window.CoursesModule.loadClasses()">🔄 Tải lại Lớp HP</button>
+          <div class="search-filters">
+            <input type="search" id="classSearchInput" placeholder="🔍 Tìm Mã môn, Khối lớp, Tên HP, Mã GV..." aria-label="Tìm lớp học phần">
+            <select id="classHocKyFilter" aria-label="Lọc theo Học kỳ">
+              <option value="">-- Tất cả Học kỳ --</option>
+              <option value="hk1">Học kỳ I</option>
+              <option value="hk2">Học kỳ II</option>
+              <option value="hkHe">Học kỳ Hè</option>
+            </select>
+            <select id="classAssignFilter" aria-label="Lọc trạng thái phân công">
+              <option value="">-- Mọi lớp HP --</option>
+              <option value="unassigned">⚠️ Chưa phân công GV</option>
+              <option value="assigned">✅ Đã phân công GV</option>
+            </select>
+            <span id="classesCountBadge" class="badge-info">Hiển thị: 0 lớp</span>
+          </div>
+          <div class="batch-actions">
+            <button type="button" class="btn-secondary" onclick="window.CoursesModule.loadClasses()">🔄 Tải lại Lớp HP</button>
+          </div>
         </div>
-        <div class="table-wrapper">
-          <table class="data-table">
+
+        <datalist id="teachersDatalist"></datalist>
+
+        <div class="table-wrapper" tabindex="0" role="region" aria-labelledby="classesTableCaption">
+          <table class="data-table classes-responsive-table">
+            <caption id="classesTableCaption" class="sr-only">Danh sách phân công lớp học phần</caption>
             <thead>
               <tr>
-                <th>Học kỳ</th>
-                <th>Mã học phần</th>
-                <th>Khối lớp</th>
-                <th>Loại</th>
-                <th>Tên học phần</th>
-                <th>Mã GV</th>
-                <th>Tên Giảng viên</th>
-                <th>Thao tác</th>
+                <th scope="col">Học kỳ</th>
+                <th scope="col">Mã học phần</th>
+                <th scope="col">Khối lớp</th>
+                <th scope="col">Loại</th>
+                <th scope="col">Tên học phần</th>
+                <th scope="col">Mã GV</th>
+                <th scope="col">Tên Giảng viên</th>
+                <th scope="col">Thao tác</th>
               </tr>
             </thead>
             <tbody id="classesTableBody">
-              <tr><td colspan="8" style="text-align:center;">Đang tải dữ liệu...</td></tr>
+              <tr><td colspan="8" class="table-empty-cell">Đang tải dữ liệu...</td></tr>
             </tbody>
           </table>
         </div>
+        <div id="classesPaginationBar" class="pagination-bar" hidden></div>
       </section>
 
       <!-- TAB 3: DANH MỤC HỌC PHẦN & HỆ SỐ -->
-      <section id="tab-dmhp" class="tab-panel" style="display:none;">
+      <section id="tab-dmhp" class="tab-panel" role="tabpanel" aria-labelledby="nav-tab-dmhp" hidden>
         <div class="toolbar-card">
-          <div style="display:flex; gap:12px; align-items:center; flex:1;">
-            <input type="text" id="dmhpSearchInput" placeholder="🔍 Tìm Mã học phần hoặc Tên môn..." oninput="window.CoursesModule.filterDmhp()">
+          <div class="search-filters">
+            <input type="search" id="dmhpSearchInput" placeholder="🔍 Tìm Mã học phần hoặc Tên môn..." aria-label="Tìm danh mục học phần">
+            <select id="dmhpBoMonFilter" aria-label="Lọc theo Bộ môn quản lý">
+              <option value="">-- Tất cả Bộ môn QL --</option>
+            </select>
+            <label class="checkbox-chip">
+              <input type="checkbox" id="dmhpDirtyOnly">
+              <span>Chỉ hiện đã sửa</span>
+            </label>
             <span id="dmhpCountBadge" class="badge-info">Tổng số: 0 học phần</span>
           </div>
-          <div style="display:flex; gap:10px;">
+          <div class="batch-actions">
             <button type="button" class="btn-secondary" onclick="window.CoursesModule.loadDmhp()">🔄 Tải lại</button>
-            <button type="button" class="btn-primary" onclick="window.CoursesModule.saveDmhp()">💾 Lưu thay đổi Hệ số</button>
+            <button type="button" id="btnSaveDmhp" class="btn-primary" onclick="window.CoursesModule.saveDmhp()">💾 Lưu thay đổi Hệ số</button>
           </div>
         </div>
         <div id="dmhpContainer" class="dmhp-list"></div>
       </section>
 
       <!-- TAB 4: UPLOAD TKB TỔNG -->
-      <section id="tab-upload" class="tab-panel" style="display:none;">
+      <section id="tab-upload" class="tab-panel" role="tabpanel" aria-labelledby="nav-tab-upload" hidden>
         <div class="upload-card">
-          <h3>📤 Tải lên File Excel Thời Khóa Biểu Tổng</h3>
-          <p style="margin:8px 0 14px; color:#5f6368; font-size:14px;">Hệ thống sẽ tự động chuẩn hóa cột theo cấu hình MASTER và tra cứu lại toàn bộ hệ số từ DM_HOC_PHAN.</p>
-          <input type="file" id="tkbExcelFileInput" accept=".xlsx,.xls,.csv" style="margin-bottom:14px; display:block;">
-          <button type="button" id="btnUploadTkb" class="btn-primary" onclick="window.ReportsModule.uploadTkbExcel()">
-            🚀 Tải lên & Đồng bộ TKB
-          </button>
-          <div id="uploadResultLog" class="upload-log"></div>
+          <h2>📤 Tải lên File Excel Thời Khóa Biểu Tổng</h2>
+          <p class="upload-desc">
+            Hệ thống sẽ tự động chuẩn hóa cột theo cấu hình MASTER và tra cứu lại toàn bộ hệ số từ <code>DM_HOC_PHAN</code>.
+          </p>
+
+          <div id="uploadDropzone" class="upload-dropzone" tabindex="0" role="button" aria-label="Chọn hoặc kéo thả file Excel thời khóa biểu">
+            <div class="dropzone-icon" aria-hidden="true">📄</div>
+            <div class="dropzone-title">Kéo thả file Excel vào đây hoặc bấm để chọn file</div>
+            <div class="dropzone-sub">Hỗ trợ định dạng .xlsx, .xls, .csv</div>
+            <input type="file" id="tkbExcelFileInput" accept=".xlsx,.xls,.csv" class="sr-only">
+          </div>
+
+          <div id="uploadFileMeta" class="upload-file-meta" hidden></div>
+
+          <div id="uploadSheetSelectRow" class="form-group" hidden>
+            <label for="tkbSheetSelect">Chọn Sheet cần đồng bộ:</label>
+            <select id="tkbSheetSelect"></select>
+          </div>
+
+          <div class="upload-actions">
+            <button type="button" id="btnUploadTkb" class="btn-primary" onclick="window.ReportsModule.uploadTkbExcel()">
+              🚀 Tải lên &amp; Đồng bộ TKB
+            </button>
+          </div>
+
+          <div id="uploadResultLog" class="upload-log" role="status"></div>
         </div>
       </section>
     </main>
   </div>
 
-  <!-- MODAL CHI TIẾT BẢNG KÊ GIẢNG VIÊN -->
-  <div id="detailsModal" class="modal-backdrop" style="display:none;" oninput="window.DetailsModule.enableSaveBtn()" onchange="window.DetailsModule.enableSaveBtn()">
-    <div class="modal-dialog modal-xl">
+  <!-- MODAL CHI TIẾT BẢNG KÊ GIẢNG VIÊN (NATIVE DIALOG) -->
+  <dialog id="detailsModal" class="app-dialog dialog-xl" aria-labelledby="modalTeacherTitle" closedby="none">
+    <div class="modal-shell">
       <div class="modal-header">
-        <div>
-          <h3 id="modalTeacherTitle">Chi tiết Bảng kê Giảng viên</h3>
+        <div class="modal-title-group">
+          <h1 id="modalTeacherTitle" class="modal-title">Chi tiết Bảng kê Giảng viên</h1>
           <span id="modalTeacherSub" class="modal-sub"></span>
         </div>
         <div class="modal-header-actions">
+          <button type="button" class="btn-secondary" title="Xuất file Excel Mẫu KL 01a trực tiếp trên trình duyệt" onclick="window.ReportsModule.exportPersonalExcelLocal()">
+            📥 Xuất KL 01a (.xlsx)
+          </button>
           <button type="button" class="btn-outline" onclick="window.ReportsModule.openPersonalPreview()">
-            👁️ Xem trước & Xuất Excel
+            👁️ Xem trên Google Sheet
           </button>
           <button type="button" id="btnSaveDetails" class="btn-save-disabled" disabled onclick="window.DetailsModule.saveAllChanges()">
             💾 CẬP NHẬT
           </button>
-          <button type="button" class="btn-close-modal" onclick="window.DetailsModule.closeModal()">✖</button>
+          <button type="button" class="btn-close-modal" aria-label="Đóng bảng kê" onclick="window.DetailsModule.requestCloseModal()">✖</button>
         </div>
       </div>
 
-      <div class="modal-zone-tabs">
-        <button type="button" class="zone-tab active" data-zone="v1" onclick="window.DetailsModule.switchZone('v1')">Vùng 1: Giảng dạy chính</button>
-        <button type="button" class="zone-tab" data-zone="v2" onclick="window.DetailsModule.switchZone('v2')">Vùng 2: Hướng dẫn / Đồ án</button>
-        <button type="button" class="zone-tab" data-zone="v3" onclick="window.DetailsModule.switchZone('v3')">Vùng 3: Chấm bài</button>
-        <button type="button" class="zone-tab" data-zone="v4" onclick="window.DetailsModule.switchZone('v4')">Vùng 4: Đề thi</button>
-        <button type="button" class="zone-tab" data-zone="v58" onclick="window.DetailsModule.switchZone('v58')">Vùng 8: NCKH & Hoạt động khác</button>
+      <!-- BẢNG TỔNG HỢP NHANH THEO MẪU KL 01a -->
+      <div id="modalKl01Summary" class="kl01-summary-strip" aria-label="Tổng hợp giờ quy chuẩn theo Mẫu KL 01a">
+        <div class="kl01-stat">
+          <span class="kl01-stat-label">HK I</span>
+          <strong id="sumHk1">0.00</strong>
+        </div>
+        <div class="kl01-stat">
+          <span class="kl01-stat-label">HK II</span>
+          <strong id="sumHk2">0.00</strong>
+        </div>
+        <div class="kl01-stat">
+          <span class="kl01-stat-label">HK Hè</span>
+          <strong id="sumHkHe">0.00</strong>
+        </div>
+        <div class="kl01-stat">
+          <span class="kl01-stat-label">I. Giảng dạy ĐH/CĐ</span>
+          <strong id="sumTeaching">0.00</strong>
+        </div>
+        <div class="kl01-stat">
+          <span class="kl01-stat-label">II. NCKH</span>
+          <strong id="sumNckh">0.00</strong>
+        </div>
+        <div class="kl01-stat kl01-stat-total">
+          <span class="kl01-stat-label">TỔNG QUI CHUẨN</span>
+          <strong id="sumGrandTotal">0.00</strong>
+        </div>
+      </div>
+
+      <div class="modal-zone-tabs" role="tablist" aria-label="Các vùng khối lượng đào tạo">
+        <button type="button" role="tab" aria-selected="true" class="zone-tab active" data-zone="v1" onclick="window.DetailsModule.switchZone('v1')">Vùng 1: Giảng dạy chính</button>
+        <button type="button" role="tab" aria-selected="false" class="zone-tab" data-zone="v2" onclick="window.DetailsModule.switchZone('v2')">Vùng 2: Hướng dẫn / Đồ án</button>
+        <button type="button" role="tab" aria-selected="false" class="zone-tab" data-zone="v3" onclick="window.DetailsModule.switchZone('v3')">Vùng 3: Chấm bài</button>
+        <button type="button" role="tab" aria-selected="false" class="zone-tab" data-zone="v4" onclick="window.DetailsModule.switchZone('v4')">Vùng 4: Đề thi</button>
+        <button type="button" role="tab" aria-selected="false" class="zone-tab" data-zone="v5" onclick="window.DetailsModule.switchZone('v5')">Vùng 5: Coi thi, SH &amp; CVHT</button>
+        <button type="button" role="tab" aria-selected="false" class="zone-tab" data-zone="v6" onclick="window.DetailsModule.switchZone('v6')">Vùng 6: Hoạt động khoa học</button>
       </div>
 
       <div class="modal-body" id="modalZonesBody"></div>
     </div>
-  </div>
+  </dialog>
 
-  <!-- POPUP THÊM LỚP MỚI TỪ DANH MỤC TKB -->
-  <div id="addCoursePopup" class="modal-backdrop" style="display:none; z-index: 10050;">
-    <div class="modal-dialog modal-md">
+  <!-- MODAL PREVIEW BẢNG KÊ CÁ NHÂN (NATIVE DIALOG) -->
+  <dialog id="previewModal" class="app-dialog dialog-xl" aria-labelledby="previewModalTitle" closedby="any">
+    <div class="modal-shell">
       <div class="modal-header">
-        <h3>➕ Thêm Lớp học phần vào Bảng kê</h3>
-        <button type="button" class="btn-close-modal" onclick="window.DetailsModule.closeAddPopup()">✖</button>
-      </div>
-      <div class="modal-body">
-        <div class="form-group">
-          <label>Tìm nhanh lớp học phần từ TKB Tổng:</label>
-          <input type="text" id="catalogSearchInput" placeholder="Gõ Mã chữ, Mã số hoặc Khối lớp..." oninput="window.DetailsModule.filterCatalog()">
-          <select id="catalogSelect" size="6" class="catalog-listbox" onchange="window.DetailsModule.onSelectCatalogItem()"></select>
-        </div>
-        <div class="form-grid-2">
-          <div class="form-group"><label>Học kỳ</label><input type="text" id="addHocKy"></div>
-          <div class="form-group"><label>Loại lớp</label><input type="text" id="addLoaiLop" placeholder="LEC, LAB..."></div>
-          <div class="form-group"><label>Mã chữ</label><input type="text" id="addMaChu"></div>
-          <div class="form-group"><label>Mã số</label><input type="text" id="addMaSo"></div>
-          <div class="form-group"><label>Khối lớp</label><input type="text" id="addKhoiLop"></div>
-          <div class="form-group"><label>Số SV</label><input type="number" id="addSoSv" value="60"></div>
-          <div class="form-group"><label>Số giờ / TC</label><input type="number" step="0.5" id="addSoGio" value="3"></div>
-          <div class="form-group"><label>Hệ số</label><input type="number" step="0.1" id="addHeSo" value="1.0"></div>
-        </div>
-        <div style="text-align:right; margin-top:16px;">
-          <button type="button" class="btn-primary" onclick="window.DetailsModule.confirmAndAppendNewCard()">✅ Xác nhận thêm</button>
-        </div>
-      </div>
-    </div>
-  </div>
-
-  <!-- MODAL PREVIEW BẢNG KÊ CÁ NHÂN -->
-  <div id="previewModal" class="modal-backdrop" style="display:none; z-index: 10060;">
-    <div class="modal-dialog modal-xl">
-      <div class="modal-header">
-        <h3>👁️ Bản xem trước Bảng kê cá nhân</h3>
-        <div style="display:flex; gap:10px;">
+        <h1 id="previewModalTitle" class="modal-title">👁️ Bản xem trước Bảng kê cá nhân</h1>
+        <div class="modal-header-actions">
+          <a id="previewOpenDirectLink" class="btn-outline" href="#" target="_blank" rel="noopener noreferrer" hidden>↗️ Mở tab mới</a>
           <button type="button" class="btn-success" onclick="window.ReportsModule.downloadPersonalExcel()">📥 Tải file Excel (.xlsx)</button>
-          <button type="button" class="btn-close-modal" onclick="document.getElementById('previewModal').style.display='none'">✖</button>
+          <button type="button" class="btn-close-modal" aria-label="Đóng bản xem trước" onclick="window.ReportsModule.closePersonalPreview()">✖</button>
         </div>
       </div>
-      <div class="modal-body" style="padding:0; height: 78vh;">
-        <iframe id="previewIframe" style="width:100%; height:100%; border:none;"></iframe>
+      <div class="modal-body preview-body">
+        <div id="previewLoadingState" class="loading-placeholder" hidden>⏳ Đang tạo bản xem trước trên Google Sheets...</div>
+        <iframe id="previewIframe" class="preview-iframe" title="Bản xem trước bảng kê cá nhân"></iframe>
       </div>
     </div>
-  </div>
+  </dialog>
 
-  <script src="js/config.js?v=15"></script>
-  <script src="js/api.js?v=15"></script>
-  <script src="js/auth-sso.js?v=6"></script>
-  <script src="js/teachers-ui.js?v=6"></script>
-  <script src="js/details-modal.js?v=15"></script>
-  <script src="js/courses-dmhp.js?v=6"></script>
-  <script src="js/reports-upload.js?v=6"></script>
-  <script src="js/main.js?v=6"></script>
+  <script src="js/config.js?v=20"></script>
+  <script src="js/utils.js?v=20"></script>
+  <script src="js/api.js?v=20"></script>
+  <script src="js/auth-sso.js?v=20"></script>
+  <script src="js/teachers-ui.js?v=20"></script>
+  <script src="js/details-modal.js?v=20"></script>
+  <script src="js/courses-dmhp.js?v=20"></script>
+  <script src="js/reports-upload.js?v=20"></script>
+  <script src="js/main.js?v=20"></script>
 </body>
 </html>

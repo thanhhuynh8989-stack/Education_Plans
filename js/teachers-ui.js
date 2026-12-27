@@ -1,101 +1,263 @@
 // ============================================================================
-// MODULE QUẢN LÝ DANH SÁCH GIẢNG VIÊN, KHÓA HỆ THỐNG & ĐỒNG BỘ NỀN
+// MODULE QUẢN LÝ DANH SÁCH GIẢNG VIÊN, KPI TỔNG QUAN, KHÓA & ĐỒNG BỘ NỀN
 // ============================================================================
 window.TeachersModule = {
   allTeachers: [],
   filteredTeachers: [],
   globalIsMasterLocked: false,
-  syncPollingTimer: null,
+  _isSyncing: false,
+  _eventsBound: false,
+
+  init() {
+    if (this._eventsBound) return;
+    this._eventsBound = true;
+
+    const searchInput = document.getElementById("teacherSearchInput");
+    const selKhoa = document.getElementById("filterKhoaSelect");
+    const selBm = document.getElementById("filterBoMonSelect");
+    const selStatus = document.getElementById("filterStatusSelect");
+    const selSort = document.getElementById("sortTeachersSelect");
+
+    const debouncedFilter = window.AppUtils
+      ? window.AppUtils.debounce(() => this.filterTeachers(), 160)
+      : () => this.filterTeachers();
+
+    if (searchInput) searchInput.addEventListener("input", debouncedFilter);
+    if (selKhoa) {
+      selKhoa.addEventListener("change", () => {
+        this.populateBoMonDropdown(selKhoa.value, true);
+        this.filterTeachers();
+      });
+    }
+    if (selBm) selBm.addEventListener("change", () => this.filterTeachers());
+    if (selStatus) selStatus.addEventListener("change", () => this.filterTeachers());
+    if (selSort) selSort.addEventListener("change", () => this.filterTeachers());
+
+    // Event delegation cho toàn bộ nút trên thẻ giảng viên (chống XSS inline onclick)
+    const container = document.getElementById("teachersListContainer");
+    if (container) {
+      container.addEventListener("click", (e) => {
+        const detailBtn = e.target.closest("[data-action='open-details']");
+        if (detailBtn) {
+          const maGV = detailBtn.dataset.magv || "";
+          const hoTen = detailBtn.dataset.hoten || maGV;
+          if (window.DetailsModule) {
+            window.DetailsModule.openDetailsModal(maGV, hoTen);
+          }
+          return;
+        }
+
+        const lockBtn = e.target.closest("[data-action='toggle-lock']");
+        if (lockBtn) {
+          this.handleToggleLockClick(lockBtn);
+        }
+      });
+    }
+  },
 
   async reloadTeachersList() {
+    this.init();
     const container = document.getElementById("teachersListContainer");
-    container.innerHTML = '<div class="loading-placeholder">⏳ Đang tải danh sách giảng viên...</div>';
+    if (container) {
+      container.innerHTML = '<div class="loading-placeholder">⏳ Đang tải danh sách giảng viên...</div>';
+    }
 
     const res = await window.GasApi.call("getAccessibleTeachers", {});
     if (!res || !res.success) {
-      container.innerHTML = `<div style="color:#d93025; padding:20px;">❌ ${res ? res.message : "Lỗi tải danh sách!"}</div>`;
+      const msg = window.AppUtils.escapeHtml(res ? res.message : "Lỗi tải danh sách!");
+      if (container) {
+        container.innerHTML = `<div class="error-state-box">❌ ${msg}</div>`;
+      }
       return;
     }
 
     this.allTeachers = res.teachers || res.data || [];
     this.populateFilterDropdowns();
+    this.updateTeachersDatalist();
     this.filterTeachers();
   },
 
   populateFilterDropdowns() {
-    const khoaSet = new Set();
-    const bmSet = new Set();
+    const selKhoa = document.getElementById("filterKhoaSelect");
+    if (!selKhoa) return;
 
+    const prevKhoa = selKhoa.value;
+    const khoaSet = new Set();
     this.allTeachers.forEach(t => {
-      if (t.khoa) khoaSet.add(t.khoa);
-      if (t.boMon) bmSet.add(t.boMon);
+      if (t.khoa) khoaSet.add(String(t.khoa).trim());
     });
 
-    const selKhoa = document.getElementById("filterKhoaSelect");
-    const selBm = document.getElementById("filterBoMonSelect");
-
+    const esc = window.AppUtils.escapeHtml;
+    const sortedKhoa = Array.from(khoaSet).sort((a, b) => a.localeCompare(b, "vi"));
     selKhoa.innerHTML = '<option value="">-- Tất cả Khoa --</option>' +
-      Array.from(khoaSet).sort().map(k => `<option value="${k}">${k}</option>`).join("");
+      sortedKhoa.map(k => `<option value="${esc(k)}">${esc(k)}</option>`).join("");
 
+    if (prevKhoa && khoaSet.has(prevKhoa)) {
+      selKhoa.value = prevKhoa;
+    }
+
+    this.populateBoMonDropdown(selKhoa.value, false);
+  },
+
+  populateBoMonDropdown(selectedKhoa, resetIfInvalid = false) {
+    const selBm = document.getElementById("filterBoMonSelect");
+    if (!selBm) return;
+
+    const prevBm = selBm.value;
+    const bmSet = new Set();
+    this.allTeachers.forEach(t => {
+      if (selectedKhoa && String(t.khoa || "").trim() !== selectedKhoa) return;
+      if (t.boMon) bmSet.add(String(t.boMon).trim());
+    });
+
+    const esc = window.AppUtils.escapeHtml;
+    const sortedBm = Array.from(bmSet).sort((a, b) => a.localeCompare(b, "vi"));
     selBm.innerHTML = '<option value="">-- Tất cả Bộ môn --</option>' +
-      Array.from(bmSet).sort().map(b => `<option value="${b}">${b}</option>`).join("");
+      sortedBm.map(b => `<option value="${esc(b)}">${esc(b)}</option>`).join("");
+
+    if (prevBm && bmSet.has(prevBm)) {
+      selBm.value = prevBm;
+    } else if (resetIfInvalid) {
+      selBm.value = "";
+    }
+  },
+
+  updateTeachersDatalist() {
+    const dl = document.getElementById("teachersDatalist");
+    if (!dl) return;
+    const esc = window.AppUtils.escapeHtml;
+    dl.innerHTML = this.allTeachers.map(t =>
+      `<option value="${esc(t.maGV)}">${esc(t.hoTen || "")} (${esc(t.boMon || t.khoa || "")})</option>`
+    ).join("");
   },
 
   filterTeachers() {
-    const q = (document.getElementById("teacherSearchInput").value || "").toLowerCase().trim();
-    const khoa = document.getElementById("filterKhoaSelect").value;
-    const bm = document.getElementById("filterBoMonSelect").value;
+    const norm = window.AppUtils.normalizeVietnamese;
+    const q = norm(document.getElementById("teacherSearchInput")?.value || "");
+    const khoa = document.getElementById("filterKhoaSelect")?.value || "";
+    const bm = document.getElementById("filterBoMonSelect")?.value || "";
+    const status = document.getElementById("filterStatusSelect")?.value || "";
+    const sortBy = document.getElementById("sortTeachersSelect")?.value || "default";
 
-    this.filteredTeachers = this.allTeachers.filter(t => {
-      const matchText = !q || t.maGV.toLowerCase().includes(q) || t.hoTen.toLowerCase().includes(q);
-      const matchKhoa = !khoa || t.khoa === khoa;
-      const matchBm = !bm || t.boMon === bm;
-      return matchText && matchKhoa && matchBm;
+    let list = this.allTeachers.filter(t => {
+      const ma = String(t.maGV || "");
+      const ten = String(t.hoTen || "");
+      const matchText = !q || norm(ma).includes(q) || norm(ten).includes(q);
+      const matchKhoa = !khoa || String(t.khoa || "").trim() === khoa;
+      const matchBm = !bm || String(t.boMon || "").trim() === bm;
+
+      const hours = window.AppUtils.parseNumber(t.gioQuyChuan, 0);
+      let matchStatus = true;
+      if (status === "locked") matchStatus = Boolean(t.isLocked);
+      else if (status === "unlocked") matchStatus = !t.isLocked;
+      else if (status === "zero") matchStatus = hours <= 0;
+      else if (status === "has-hours") matchStatus = hours > 0;
+
+      return matchText && matchKhoa && matchBm && matchStatus;
     });
 
-    this.renderTeachersGrid(this.filteredTeachers);
+    if (sortBy === "hours-desc") {
+      list = [...list].sort((a, b) => window.AppUtils.parseNumber(b.gioQuyChuan, 0) - window.AppUtils.parseNumber(a.gioQuyChuan, 0));
+    } else if (sortBy === "hours-asc") {
+      list = [...list].sort((a, b) => window.AppUtils.parseNumber(a.gioQuyChuan, 0) - window.AppUtils.parseNumber(b.gioQuyChuan, 0));
+    } else if (sortBy === "name-asc") {
+      list = [...list].sort((a, b) => String(a.hoTen || "").localeCompare(String(b.hoTen || ""), "vi"));
+    } else if (sortBy === "code-asc") {
+      list = [...list].sort((a, b) => String(a.maGV || "").localeCompare(String(b.maGV || ""), "vi"));
+    }
+
+    this.filteredTeachers = list;
+    this.updateKpiStrip(list);
+    this.renderTeachersGrid(list);
+  },
+
+  updateKpiStrip(list) {
+    const totalAll = this.allTeachers.length;
+    const shownCount = list.length;
+    let totalHours = 0;
+    let lockedCount = 0;
+    let zeroCount = 0;
+
+    list.forEach(t => {
+      const h = window.AppUtils.parseNumber(t.gioQuyChuan, 0);
+      totalHours += h;
+      if (t.isLocked) lockedCount++;
+      if (h <= 0) zeroCount++;
+    });
+
+    const avgHours = shownCount > 0 ? totalHours / shownCount : 0;
+    const unlockedCount = shownCount - lockedCount;
+
+    const setTxt = (id, txt) => {
+      const el = document.getElementById(id);
+      if (el) el.textContent = txt;
+    };
+
+    setTxt("kpiTeacherCount", String(shownCount));
+    setTxt("kpiTeacherTotalSub", `Tổng phạm vi quản lý: ${totalAll} GV`);
+    setTxt("kpiTotalHours", window.AppUtils.formatNumber(totalHours, 2));
+    setTxt("kpiAvgHoursSub", `TB: ${window.AppUtils.formatNumber(avgHours, 2)} giờ/GV`);
+    setTxt("kpiLockRatio", `${lockedCount} / ${unlockedCount}`);
+    setTxt("kpiZeroHourCount", String(zeroCount));
   },
 
   renderTeachersGrid(list) {
     const container = document.getElementById("teachersListContainer");
+    if (!container) return;
+
     if (!list || list.length === 0) {
-      container.innerHTML = '<div style="padding:20px; color:#666;">Không tìm thấy giảng viên phù hợp.</div>';
+      container.innerHTML = '<div class="empty-state-box">Không tìm thấy giảng viên phù hợp với bộ lọc hiện tại.</div>';
       return;
     }
 
+    const esc = window.AppUtils.escapeHtml;
     const user = window.AuthModule.currentUser || {};
     const canManage = !!(user.isAdmin || user.isManager);
 
     container.innerHTML = list.map(t => {
-      const lockBadge = t.isLocked ? '<span class="lock-tag" style="color:#d93025; font-size:12px;">(🔒 Khóa)</span>' : '';
-      const lockBtnStyle = t.isLocked
-        ? 'background:#d93025; color:#fff; border:none; padding:6px 10px; border-radius:6px; cursor:pointer; font-size:12px; font-weight:600;'
-        : 'background:#f1f5f9; color:#475569; border:1px solid #cbd5e1; padding:6px 10px; border-radius:6px; cursor:pointer; font-size:12px; font-weight:600;';
+      const maGV = String(t.maGV || "");
+      const hoTen = String(t.hoTen || "");
+      const hours = window.AppUtils.parseNumber(t.gioQuyChuan, 0);
+      const isLocked = Boolean(t.isLocked);
+
+      const lockPill = isLocked
+        ? '<span class="lock-pill locked">🔒 Đã khóa</span>'
+        : '<span class="lock-pill unlocked">🔓 Đang mở</span>';
 
       const lockBtnHtml = canManage
-        ? `<button type="button" data-magv="${t.maGV}" data-locked="${t.isLocked ? 'true' : 'false'}" style="${lockBtnStyle}" onclick="window.TeachersModule.handleToggleLockClick(this)">
-             ${t.isLocked ? '🔒 Đã khóa' : '🔓 Mở'}
+        ? `<button type="button" class="btn-sm ${isLocked ? "btn-danger" : "btn-secondary"}"
+                   data-action="toggle-lock" data-magv="${esc(maGV)}" data-locked="${isLocked ? "true" : "false"}">
+             ${isLocked ? "🔒 Mở khóa" : "🔓 Khóa lại"}
            </button>`
-        : '';
+        : "";
 
       return `
-        <div class="teacher-card">
+        <article class="teacher-card ${isLocked ? "is-locked" : ""}">
           <div>
-            <div class="teacher-title-line">[${t.maGV}] ${t.hoTen} ${lockBadge}</div>
-            <div class="teacher-meta">
-              <div>🏫 Khoa: <strong>${t.khoa || "—"}</strong></div>
-              <div>📂 Bộ môn: <strong>${t.boMon || "—"}</strong></div>
+            <div class="teacher-card-top">
+              <div>
+                <span class="teacher-code">${esc(maGV)}</span>
+                <div class="teacher-title-line">${esc(hoTen)}</div>
+              </div>
+              ${lockPill}
             </div>
-            <div class="teacher-hours">⏱️ Tổng giờ quy chuẩn: ${Number(t.gioQuyChuan || 0).toFixed(2)}</div>
+            <div class="teacher-meta">
+              <div>🏫 Khoa: <strong>${esc(t.khoa || "—")}</strong></div>
+              <div>📂 Bộ môn: <strong>${esc(t.boMon || "—")}</strong></div>
+            </div>
+            <div class="teacher-hours ${hours <= 0 ? "is-zero" : ""}">
+              <span>⏱️ Tổng giờ quy chuẩn</span>
+              <span>${hours.toFixed(2)} giờ</span>
+            </div>
           </div>
           <div class="teacher-card-footer">
-            <button type="button" class="btn-primary" style="padding:7px 12px; font-size:13px;"
-                    onclick="window.DetailsModule.openDetailsModal('${t.maGV}', '${t.hoTen.replace(/'/g, "\\'")}')">
+            <button type="button" class="btn-primary btn-sm"
+                    data-action="open-details" data-magv="${esc(maGV)}" data-hoten="${esc(hoTen)}">
               📋 Chi tiết bảng kê
             </button>
             ${lockBtnHtml}
           </div>
-        </div>
+        </article>
       `;
     }).join("");
   },
@@ -108,25 +270,27 @@ window.TeachersModule = {
   },
 
   updateMasterLockUI(isLocked) {
-    this.globalIsMasterLocked = isLocked;
+    this.globalIsMasterLocked = Boolean(isLocked);
     const masterBtn = document.getElementById("btnMasterLock");
     const user = window.AuthModule.currentUser || {};
 
-    if (masterBtn) {
-      if (user.isAdmin) {
-        masterBtn.style.display = "inline-block";
-        masterBtn.innerHTML = isLocked ? "🔒 HỆ THỐNG ĐANG KHÓA (Master)" : "🔓 HỆ THỐNG MỞ (Master)";
-        masterBtn.style.backgroundColor = isLocked ? "#d93025" : "#1e8e3e";
-        masterBtn.style.color = "#ffffff";
-      } else {
-        masterBtn.style.display = "none";
-      }
+    if (!masterBtn) return;
+    if (user.isAdmin) {
+      masterBtn.hidden = false;
+      masterBtn.textContent = isLocked ? "🔒 HỆ THỐNG ĐANG KHÓA (Master)" : "🔓 HỆ THỐNG MỞ (Master)";
+      masterBtn.classList.toggle("is-locked", Boolean(isLocked));
+      masterBtn.classList.toggle("is-unlocked", !isLocked);
+    } else {
+      masterBtn.hidden = true;
     }
   },
 
   async handleMasterLockToggle() {
     const user = window.AuthModule.currentUser || {};
-    if (!user.isAdmin) return alert("⚠️ Chỉ Admin mới có quyền Khóa toàn hệ thống!");
+    if (!user.isAdmin) {
+      window.AppUtils.toast("Chỉ Admin mới có quyền Khóa toàn hệ thống!", "warning");
+      return;
+    }
 
     const nextState = !this.globalIsMasterLocked;
     const msg = nextState
@@ -136,32 +300,36 @@ window.TeachersModule = {
     if (!confirm(`XÁC NHẬN ADMIN:\n\nBạn có chắc chắn muốn ${msg}`)) return;
 
     const btn = document.getElementById("btnMasterLock");
-    btn.disabled = true;
-    btn.innerText = "⏳ Đang xử lý...";
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = "⏳ Đang xử lý...";
+    }
 
     const res = await window.GasApi.call("toggleMasterLock", { isLocked: nextState });
-    btn.disabled = false;
+    if (btn) btn.disabled = false;
 
     if (res && res.success) {
-      alert(res.message);
+      window.AppUtils.toast(res.message || "Đã cập nhật trạng thái khóa hệ thống!", "success");
       this.updateMasterLockUI(res.isLocked);
       this.reloadTeachersList();
     } else {
-      alert("❌ Lỗi: " + (res ? res.message : "Thao tác thất bại!"));
+      window.AppUtils.toast("Lỗi: " + (res ? res.message : "Thao tác thất bại!"), "error");
+      this.updateMasterLockUI(this.globalIsMasterLocked);
     }
   },
 
   async handleToggleLockClick(btnEl) {
-    const maGV = btnEl.getAttribute("data-magv");
-    const isCurrentlyLocked = btnEl.getAttribute("data-locked") === "true";
+    const maGV = btnEl.dataset.magv;
+    const isCurrentlyLocked = btnEl.dataset.locked === "true";
     const newLockStatus = !isCurrentlyLocked;
     const user = window.AuthModule.currentUser || {};
 
     if (this.globalIsMasterLocked && isCurrentlyLocked && !user.isAdmin) {
-      alert("⚠️ Admin đã khóa toàn bộ hệ thống! Bạn không thể mở khóa cá nhân.");
+      window.AppUtils.toast("Admin đã khóa toàn bộ hệ thống! Bạn không thể mở khóa cá nhân.", "warning");
       return;
     }
 
+    btnEl.disabled = true;
     this.setLockBtnState(btnEl, newLockStatus);
 
     const res = await window.GasApi.call("toggleTeacherLock", {
@@ -169,26 +337,36 @@ window.TeachersModule = {
       isLocked: newLockStatus
     });
 
+    btnEl.disabled = false;
+
     if (!res || !res.success) {
-      alert("⚠️ " + (res ? res.message : "Cập nhật khóa thất bại!"));
+      window.AppUtils.toast(res ? res.message : "Cập nhật khóa thất bại!", "error");
       this.setLockBtnState(btnEl, isCurrentlyLocked);
     } else {
-      const target = this.allTeachers.find(t => t.maGV === maGV);
+      const target = this.allTeachers.find(t => String(t.maGV) === String(maGV));
       if (target) target.isLocked = newLockStatus;
+      this.updateKpiStrip(this.filteredTeachers);
+      this.renderTeachersGrid(this.filteredTeachers);
+      window.AppUtils.toast(
+        newLockStatus ? `Đã khóa bảng kê GV ${maGV}.` : `Đã mở khóa bảng kê GV ${maGV}.`,
+        "success",
+        2400
+      );
     }
   },
 
   setLockBtnState(btnEl, isLocked) {
-    btnEl.setAttribute("data-locked", isLocked ? "true" : "false");
-    btnEl.innerHTML = isLocked ? "🔒 Đã khóa" : "🔓 Mở";
-    btnEl.style.background = isLocked ? "#d93025" : "#f1f5f9";
-    btnEl.style.color = isLocked ? "#fff" : "#475569";
-    btnEl.style.border = isLocked ? "none" : "1px solid #cbd5e1";
+    btnEl.dataset.locked = isLocked ? "true" : "false";
+    btnEl.textContent = isLocked ? "🔒 Mở khóa" : "🔓 Khóa lại";
+    btnEl.classList.toggle("btn-danger", isLocked);
+    btnEl.classList.toggle("btn-secondary", !isLocked);
   },
 
   async startSyncSelectedTeachers() {
+    if (this._isSyncing) return;
     if (!this.filteredTeachers || this.filteredTeachers.length === 0) {
-      return alert("Không có giảng viên nào trong danh sách hiện tại để đồng bộ!");
+      window.AppUtils.toast("Không có giảng viên nào trong danh sách hiện tại để đồng bộ!", "warning");
+      return;
     }
 
     if (!confirm(`Bạn muốn đồng bộ lịch từ TKB Tổng vào File cá nhân cho ${this.filteredTeachers.length} giảng viên đang hiển thị?`)) {
@@ -199,28 +377,44 @@ window.TeachersModule = {
     const progBar = document.getElementById("syncProgressBar");
     const progPct = document.getElementById("syncProgressPercent");
     const progLbl = document.getElementById("syncProgressLabel");
+    const progTrack = document.getElementById("syncProgressTrack");
+    const syncBtn = document.getElementById("btnBatchSync");
 
-    progBox.style.display = "block";
-    progBar.style.width = "0%";
-    progPct.innerText = "0%";
-    progLbl.innerText = "⏳ Đang đồng bộ dữ liệu...";
-
-    const maGvList = this.filteredTeachers.map(t => t.maGV);
-    const res = await window.GasApi.call("startBatchSync", { maGvList });
-
-    if (!res || !res.success) {
-      progBox.style.display = "none";
-      return alert("❌ " + (res ? res.message : "Không thể chạy tiến trình đồng bộ!"));
+    this._isSyncing = true;
+    if (syncBtn) syncBtn.disabled = true;
+    if (progBox) progBox.hidden = false;
+    if (progBar) {
+      progBar.style.width = "40%";
+      progBar.classList.add("is-indeterminate");
     }
+    if (progPct) progPct.textContent = "Đang chạy...";
+    if (progLbl) progLbl.textContent = `⏳ Đang đồng bộ TKB cho ${this.filteredTeachers.length} giảng viên...`;
 
-    if (res.status === "COMPLETED") {
-      progBar.style.width = "100%";
-      progPct.innerText = "100%";
-      progLbl.innerText = "✅ " + (res.message || "Hoàn thành đồng bộ dữ liệu!");
+    try {
+      const maGvList = this.filteredTeachers.map(t => t.maGV);
+      const res = await window.GasApi.call("startBatchSync", { maGvList });
+
+      if (progBar) progBar.classList.remove("is-indeterminate");
+
+      if (!res || !res.success) {
+        if (progBox) progBox.hidden = true;
+        window.AppUtils.toast(res ? res.message : "Không thể chạy tiến trình đồng bộ!", "error", 5000);
+        return;
+      }
+
+      if (progBar) progBar.style.width = "100%";
+      if (progPct) progPct.textContent = "100%";
+      if (progTrack) progTrack.setAttribute("aria-valuenow", "100");
+      if (progLbl) progLbl.textContent = "✅ " + (res.message || "Hoàn thành đồng bộ dữ liệu!");
+      window.AppUtils.toast(res.message || "Đã hoàn thành đồng bộ TKB!", "success");
+
       setTimeout(() => {
-        progBox.style.display = "none";
+        if (progBox) progBox.hidden = true;
         this.reloadTeachersList();
-      }, 1500);
+      }, 1400);
+    } finally {
+      this._isSyncing = false;
+      if (syncBtn) syncBtn.disabled = false;
     }
   }
 };

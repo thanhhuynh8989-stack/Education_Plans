@@ -8,6 +8,9 @@ window.APP_CONFIG = {
   STORAGE_TOKEN_KEY: "KLGD_DTU_SESSION_TOKEN",
   STORAGE_USER_KEY: "KLGD_DTU_CURRENT_USER",
 
+  API_TIMEOUT_MS: 45000,
+  API_BATCH_TIMEOUT_MS: 180000,
+
   ALLOWED_PARENT_ORIGINS: [
     "https://thanhhuynh8989-stack.github.io",
     "https://set.duytan.edu.vn",

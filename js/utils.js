@@ -1,0 +1,211 @@
+// ============================================================================
+// js/utils.js - TIỆN ÍCH DÙNG CHUNG: ESCAPE XSS, TIẾNG VIỆT, SỐ, HỌC KỲ, TOAST
+// ============================================================================
+window.AppUtils = {
+  /**
+   * Escape chuỗi trước khi chèn vào HTML / attribute để chống XSS.
+   */
+  escapeHtml(str) {
+    if (str === null || str === undefined) return "";
+    return String(str)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  },
+
+  /**
+   * Chuẩn hóa tiếng Việt không dấu (bao gồm đ/Đ -> d) phục vụ tìm kiếm nhanh.
+   */
+  normalizeVietnamese(str) {
+    if (!str) return "";
+    return String(str)
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/đ/g, "d")
+      .replace(/Đ/g, "D")
+      .toLowerCase()
+      .trim();
+  },
+
+  /**
+   * Chuyển chuỗi số (hỗ trợ cả dấu phẩy "," kiểu Việt Nam và dấu chấm ".") thành số thực.
+   */
+  parseNumber(val, fallback = 0) {
+    if (typeof val === "number") return Number.isFinite(val) ? val : fallback;
+    if (val === null || val === undefined || val === "") return fallback;
+    let s = String(val).trim();
+    if (!s) return fallback;
+    // Nếu có cả dấu chấm và dấu phẩy: xác định dấu thập phân theo ký tự cuối cùng
+    if (s.includes(",") && s.includes(".")) {
+      if (s.lastIndexOf(",") > s.lastIndexOf(".")) {
+        s = s.replace(/\./g, "").replace(",", ".");
+      } else {
+        s = s.replace(/,/g, "");
+      }
+    } else if (s.includes(",")) {
+      s = s.replace(",", ".");
+    }
+    const num = Number(s);
+    return Number.isFinite(num) ? num : fallback;
+  },
+
+  /**
+   * Làm tròn số thực tránh sai số dấu phẩy động (vd: 0.04 * 33 = 1.32).
+   */
+  roundNumber(val, decimals = 2) {
+    const n = this.parseNumber(val, 0);
+    const factor = Math.pow(10, decimals);
+    return Math.round((n + Number.EPSILON) * factor) / factor;
+  },
+
+  /**
+   * Định dạng hiển thị giờ quy chuẩn.
+   */
+  formatNumber(val, decimals = 2) {
+    return this.roundNumber(val, decimals).toFixed(decimals);
+  },
+
+  /**
+   * Chuẩn hóa tên học kỳ theo Mẫu KL 01a / KL 04 về 3 khóa: 'hk1' | 'hk2' | 'hkHe'.
+   */
+  normalizeSemesterKey(hocKy) {
+    const raw = this.normalizeVietnamese(hocKy).replace(/\s+/g, "");
+    if (!raw) return "hk1";
+    if (
+      raw.includes("he") ||
+      raw === "3" ||
+      raw === "hk3" ||
+      raw === "hkiii" ||
+      raw === "summer" ||
+      raw.startsWith("sa")
+    ) {
+      return "hkHe";
+    }
+    if (raw === "2" || raw === "hk2" || raw === "hkii" || raw.endsWith("2")) {
+      return "hk2";
+    }
+    return "hk1";
+  },
+
+  /**
+   * Nhãn hiển thị học kỳ thân thiện.
+   */
+  formatSemesterLabel(hocKy) {
+    const key = this.normalizeSemesterKey(hocKy);
+    if (key === "hk1") return "HK I";
+    if (key === "hk2") return "HK II";
+    return "HK Hè";
+  },
+
+  /**
+   * Gợi ý hệ số lớp theo quy mô SV (tham chiếu QĐ 2067A/QĐ-ĐHDT).
+   * Không tự ghi đè giá trị đã lưu từ server trừ khi người dùng chọn áp dụng.
+   */
+  suggestClassSizeFactor(soSV) {
+    const n = this.parseNumber(soSV, 0);
+    if (n <= 60) return 1.0;
+    if (n <= 80) return 1.05;
+    if (n <= 95) return 1.1;
+    if (n <= 115) return 1.15;
+    if (n <= 135) return 1.2;
+    return 1.25;
+  },
+
+  /**
+   * Debounce hàm tìm kiếm/lọc để giảm re-render DOM khi gõ nhanh.
+   */
+  debounce(fn, delayMs = 180) {
+    let timer = null;
+    return function (...args) {
+      clearTimeout(timer);
+      timer = setTimeout(() => fn.apply(this, args), delayMs);
+    };
+  },
+
+  /**
+   * Hiển thị thông báo Toast không chặn thao tác (thay thế alert cho thông báo thường).
+   * @param {string} message
+   * @param {'info'|'success'|'warning'|'error'} type
+   * @param {number} durationMs
+   */
+  toast(message, type = "info", durationMs = 3800) {
+    let container = document.getElementById("toastContainer");
+    if (!container) {
+      container = document.createElement("div");
+      container.id = "toastContainer";
+      container.className = "toast-container";
+      container.setAttribute("aria-live", "polite");
+      container.setAttribute("aria-atomic", "false");
+      document.body.appendChild(container);
+    }
+
+    const icons = {
+      success: "✅",
+      error: "❌",
+      warning: "⚠️",
+      info: "ℹ️"
+    };
+
+    const toastEl = document.createElement("div");
+    toastEl.className = `toast-item toast-${type}`;
+    toastEl.setAttribute("role", type === "error" ? "alert" : "status");
+
+    const iconSpan = document.createElement("span");
+    iconSpan.className = "toast-icon";
+    iconSpan.setAttribute("aria-hidden", "true");
+    iconSpan.textContent = icons[type] || icons.info;
+
+    const msgSpan = document.createElement("span");
+    msgSpan.className = "toast-message";
+    msgSpan.textContent = String(message || "");
+
+    const closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.className = "toast-close";
+    closeBtn.setAttribute("aria-label", "Đóng thông báo");
+    closeBtn.textContent = "×";
+
+    const dismiss = () => {
+      if (toastEl.dataset.dismissed) return;
+      toastEl.dataset.dismissed = "1";
+      toastEl.classList.add("toast-exit");
+      setTimeout(() => toastEl.remove(), 220);
+    };
+
+    closeBtn.addEventListener("click", dismiss);
+    toastEl.append(iconSpan, msgSpan, closeBtn);
+    container.appendChild(toastEl);
+
+    if (durationMs > 0) {
+      setTimeout(dismiss, durationMs);
+    }
+    return dismiss;
+  },
+
+  /**
+   * Hỗ trợ đóng <dialog closedby="any"> khi click ra ngoài backdrop trên trình duyệt chưa hỗ trợ closedBy.
+   */
+  installDialogLightDismissFallback() {
+    if ("closedBy" in HTMLDialogElement.prototype) return;
+
+    const isOutside = (e, dialog) => {
+      const r = dialog.getBoundingClientRect();
+      return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+    };
+
+    document.querySelectorAll('dialog[closedby="any"]').forEach((dialog) => {
+      let pressedOutside = false;
+      dialog.addEventListener("pointerdown", (e) => {
+        pressedOutside = isOutside(e, dialog);
+      });
+      dialog.addEventListener("pointerup", (e) => {
+        if (pressedOutside && isOutside(e, dialog) && dialog.open) {
+          dialog.close();
+        }
+        pressedOutside = false;
+      });
+    });
+  }
+};
