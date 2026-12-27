@@ -1407,6 +1407,69 @@ dialog.app-dialog::backdrop {
   gap: 10px;
 }
 
+.upload-preview-box {
+  margin-top: 12px;
+  padding: 12px 14px;
+  background: var(--surface-alt, #f8fafc);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  font-size: 13px;
+}
+.upload-stat-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+  margin-bottom: 10px;
+}
+.upload-stat-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  background: #e2e8f0;
+  color: #1e293b;
+}
+.upload-stat-pill.ok { background: #dcfce7; color: #166534; }
+.upload-stat-pill.info { background: #dbeafe; color: #1e40af; }
+.upload-stat-pill.warn { background: #fef3c7; color: #92400e; }
+.upload-warn-callout {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #fffbeb;
+  border: 1px solid #fcd34d;
+  color: #92400e;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+.upload-preview-table-wrap {
+  overflow-x: auto;
+  margin-top: 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+}
+.upload-preview-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+.upload-preview-table th,
+.upload-preview-table td {
+  padding: 5px 8px;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  white-space: nowrap;
+}
+.upload-preview-table th {
+  background: #f1f5f9;
+  font-weight: 700;
+}
+
 .factor-hint-row {
   margin-top: 6px;
   font-size: 12px;
