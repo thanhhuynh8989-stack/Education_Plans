@@ -87,8 +87,17 @@ window.AuthModule = {
     }
   },
 
-  isAllowedParentOrigin(origin) {
-    if (!origin || origin === "null") return false;
+  isAllowedParentOrigin(origin, source = null) {
+    // Hỗ trợ mở trực tiếp file index.html trên máy (file:// -> origin === "null") nếu đúng là trang cha trực tiếp
+    if (origin === "null") {
+      try {
+        return Boolean(source && source === window.parent && this._isInIframe());
+      } catch (_) {
+        return false;
+      }
+    }
+    if (!origin) return false;
+
     const cfg = window.APP_CONFIG || {};
     const exactList = Array.isArray(cfg.ALLOWED_PARENT_ORIGINS) ? cfg.ALLOWED_PARENT_ORIGINS : [];
     if (exactList.includes(origin)) return true;
@@ -97,7 +106,10 @@ window.AuthModule = {
       ? cfg.ALLOWED_PARENT_ORIGIN_PATTERNS
       : [
           /^https:\/\/([a-z0-9-]+\.)+googleusercontent\.com$/i,
-          /^https:\/\/([a-z0-9-]+\.)*duytan\.edu\.vn$/i
+          /^https:\/\/[a-z0-9-]+\.vercel\.app$/i,
+          /^https:\/\/[a-z0-9-]+\.github\.io$/i,
+          /^https:\/\/([a-z0-9-]+\.)*duytan\.edu\.vn$/i,
+          /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i
         ];
     return patterns.some((rx) => rx instanceof RegExp && rx.test(origin));
   },
@@ -125,7 +137,7 @@ window.AuthModule = {
     if (!this._isInIframe()) return;
     try {
       // KLGD_IFRAME_READY và KLGD_CLOSE_IFRAME không mang thông tin nhạy cảm; dùng "*"
-      // để tương thích tuyệt đối với sandbox origin động (*.googleusercontent.com) của Google Apps Script
+      // để tương thích tuyệt đối với GAS (*.googleusercontent.com), Vercel (edu-set.vercel.app), GitHub Pages và file://
       window.parent.postMessage(message, "*");
     } catch (_) {
       // Bỏ qua nếu môi trường chặn postMessage
@@ -177,7 +189,7 @@ window.AuthModule = {
   },
 
   _handleParentMessage(event) {
-    if (!this.isAllowedParentOrigin(event.origin)) {
+    if (!this.isAllowedParentOrigin(event.origin, event.source)) {
       return;
     }
     const data = event.data;
@@ -526,6 +538,15 @@ window.AuthModule = {
     if (overlay) overlay.hidden = false;
     if (loginForm) loginForm.hidden = false;
     if (ssoBox) ssoBox.hidden = true;
+
+    // Nếu phiên cũ tự hết hạn khi đang nhúng trong iframe SET@DTU, tự động xin lại SSO (chống lặp vô hạn)
+    if (silent && this._isInIframe() && !this._sessionRefreshRequested) {
+      this._sessionRefreshRequested = true;
+      this._postToParent({ type: "KLGD_IFRAME_READY", reason: "SESSION_EXPIRED" });
+      setTimeout(() => {
+        this._sessionRefreshRequested = false;
+      }, 15000);
+    }
   }
 };
 
