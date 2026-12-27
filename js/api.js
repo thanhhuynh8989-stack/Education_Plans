@@ -14,10 +14,21 @@ window.GasApi = {
   async call(action, payload = {}, options = {}) {
     const cfg = window.APP_CONFIG || {};
     const tokenKey = cfg.STORAGE_TOKEN_KEY || "KLGD_DTU_SESSION_TOKEN";
+    const safeGet = (type, key) => {
+      if (window.AppUtils && typeof window.AppUtils.safeStorageGet === "function") {
+        return window.AppUtils.safeStorageGet(type, key);
+      }
+      try {
+        const s = type === "local" ? window.localStorage : window.sessionStorage;
+        return s ? (s.getItem(key) || "") : "";
+      } catch (_) {
+        return "";
+      }
+    };
     const token =
       window.CURRENT_SESSION_TOKEN ||
-      sessionStorage.getItem(tokenKey) ||
-      localStorage.getItem(tokenKey) ||
+      safeGet("session", tokenKey) ||
+      safeGet("local", tokenKey) ||
       "";
 
     const defaultTimeout = this._longRunningActions.has(action)

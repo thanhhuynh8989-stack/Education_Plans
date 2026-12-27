@@ -208,6 +208,72 @@ window.AppUtils = {
   },
 
   /**
+   * Chuẩn hóa giá trị boolean/trạng thái khóa từ backend (tránh lỗi Boolean("FALSE") === true).
+   */
+  parseBoolean(val) {
+    if (typeof val === "boolean") return val;
+    if (typeof val === "number") return Number.isFinite(val) && val !== 0;
+    if (val === null || val === undefined) return false;
+    const norm = this.normalizeVietnamese(val).replace(/\s+/g, " ");
+    if (!norm) return false;
+    if (["false", "0", "no", "off", "unlock", "unlocked", "open", "mo", "dang mo"].includes(norm)) {
+      return false;
+    }
+    if (["true", "1", "yes", "on", "lock", "locked", "khoa", "da khoa"].includes(norm)) {
+      return true;
+    }
+    return false;
+  },
+
+  /**
+   * Đọc/ghi/xóa Web Storage an toàn trong iframe khác miền (SET@DTU / Safari ITP / WebView chặn third-party storage).
+   */
+  safeStorageGet(type, key) {
+    if (!key) return "";
+    try {
+      const store = type === "local" ? window.localStorage : window.sessionStorage;
+      return store ? (store.getItem(key) || "") : "";
+    } catch (_) {
+      return "";
+    }
+  },
+
+  safeStorageSet(type, key, value) {
+    if (!key) return false;
+    try {
+      const store = type === "local" ? window.localStorage : window.sessionStorage;
+      if (!store) return false;
+      store.setItem(key, String(value));
+      return true;
+    } catch (_) {
+      return false;
+    }
+  },
+
+  safeStorageRemove(type, key) {
+    if (!key) return false;
+    try {
+      const store = type === "local" ? window.localStorage : window.sessionStorage;
+      if (!store) return false;
+      store.removeItem(key);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  },
+
+  /**
+   * Kiểm tra an toàn xem ứng dụng có đang chạy trong iframe hay không.
+   */
+  isInIframe() {
+    try {
+      return window.self !== window.top;
+    } catch (_) {
+      return true;
+    }
+  },
+
+  /**
    * Hỗ trợ đóng <dialog closedby="any"> khi click ra ngoài backdrop trên trình duyệt chưa hỗ trợ closedBy.
    */
   installDialogLightDismissFallback() {

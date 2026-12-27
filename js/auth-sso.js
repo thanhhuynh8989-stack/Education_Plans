@@ -5,6 +5,9 @@ window.AuthModule = {
   currentUser: null,
   _ssoInProgress: false,
   _initialized: false,
+  _messageListenerBound: false,
+  _pendingSsoPayload: null,
+  _ssoFallbackTimer: null,
 
   // Chỉ nhận chuỗi định dạng Mã tài khoản hợp lệ (viết liền, không dấu, không khoảng trắng)
   isValidMaGvFormat(val) {
@@ -33,6 +36,72 @@ window.AuthModule = {
     return "";
   },
 
+  _safeGet(type, key) {
+    if (window.AppUtils && typeof window.AppUtils.safeStorageGet === "function") {
+      return window.AppUtils.safeStorageGet(type, key);
+    }
+    try {
+      const store = type === "local" ? window.localStorage : window.sessionStorage;
+      return store ? (store.getItem(key) || "") : "";
+    } catch (_) {
+      return "";
+    }
+  },
+
+  _safeSet(type, key, value) {
+    if (window.AppUtils && typeof window.AppUtils.safeStorageSet === "function") {
+      return window.AppUtils.safeStorageSet(type, key, value);
+    }
+    try {
+      const store = type === "local" ? window.localStorage : window.sessionStorage;
+      if (!store) return false;
+      store.setItem(key, String(value));
+      return true;
+    } catch (_) {
+      return false;
+    }
+  },
+
+  _safeRemove(type, key) {
+    if (window.AppUtils && typeof window.AppUtils.safeStorageRemove === "function") {
+      return window.AppUtils.safeStorageRemove(type, key);
+    }
+    try {
+      const store = type === "local" ? window.localStorage : window.sessionStorage;
+      if (!store) return false;
+      store.removeItem(key);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  },
+
+  _isInIframe() {
+    if (window.AppUtils && typeof window.AppUtils.isInIframe === "function") {
+      return window.AppUtils.isInIframe();
+    }
+    try {
+      return window.self !== window.top;
+    } catch (_) {
+      return true;
+    }
+  },
+
+  isAllowedParentOrigin(origin) {
+    if (!origin || origin === "null") return false;
+    const cfg = window.APP_CONFIG || {};
+    const exactList = Array.isArray(cfg.ALLOWED_PARENT_ORIGINS) ? cfg.ALLOWED_PARENT_ORIGINS : [];
+    if (exactList.includes(origin)) return true;
+
+    const patterns = Array.isArray(cfg.ALLOWED_PARENT_ORIGIN_PATTERNS)
+      ? cfg.ALLOWED_PARENT_ORIGIN_PATTERNS
+      : [
+          /^https:\/\/([a-z0-9-]+\.)+googleusercontent\.com$/i,
+          /^https:\/\/([a-z0-9-]+\.)*duytan\.edu\.vn$/i
+        ];
+    return patterns.some((rx) => rx instanceof RegExp && rx.test(origin));
+  },
+
   prefillMaGV(maGV) {
     if (!this.isValidMaGvFormat(maGV)) return;
     const cleanMa = String(maGV).trim();
@@ -52,91 +121,183 @@ window.AuthModule = {
     toggleBtn.setAttribute("aria-label", isPassword ? "Ẩn mật khẩu" : "Hiện mật khẩu");
   },
 
-  _resolveParentTargetOrigin() {
-    const allowed = (window.APP_CONFIG && window.APP_CONFIG.ALLOWED_PARENT_ORIGINS) || [];
-    if (document.referrer) {
-      try {
-        const refOrigin = new URL(document.referrer).origin;
-        if (allowed.includes(refOrigin)) return refOrigin;
-      } catch (_) {
-        // Bỏ qua referrer không hợp lệ
+  _postToParent(message) {
+    if (!this._isInIframe()) return;
+    try {
+      // KLGD_IFRAME_READY và KLGD_CLOSE_IFRAME không mang thông tin nhạy cảm; dùng "*"
+      // để tương thích tuyệt đối với sandbox origin động (*.googleusercontent.com) của Google Apps Script
+      window.parent.postMessage(message, "*");
+    } catch (_) {
+      // Bỏ qua nếu môi trường chặn postMessage
+    }
+  },
+
+  updateBackButtonVisibility() {
+    const btnBack = document.getElementById("btnBackToSetDtu");
+    if (!btnBack) return;
+    const inIframe = this._isInIframe();
+    const fromSetDtu = this._safeGet("session", "KLGD_FROM_SET_DTU") === "1";
+    let hasOpener = false;
+    try {
+      hasOpener = Boolean(window.opener && !window.opener.closed);
+    } catch (_) {
+      hasOpener = false;
+    }
+    btnBack.hidden = !(inIframe || fromSetDtu || hasOpener);
+  },
+
+  _extractUrlSsoParams() {
+    const readFrom = (raw) => {
+      if (!raw) return null;
+      const cleaned = raw.startsWith("#") ? raw.slice(1) : raw;
+      const queryPart = cleaned.includes("?") ? cleaned.slice(cleaned.indexOf("?")) : cleaned;
+      const params = new URLSearchParams(queryPart);
+      const urlObj = {
+        maGV: params.get("maGV"),
+        ma_gv: params.get("ma_gv"),
+        username: params.get("username"),
+        userCode: params.get("userCode"),
+        user: params.get("user")
+      };
+      const maGV = this.extractMaGvFromPayload(urlObj);
+      const ts = params.get("timestamp") || params.get("ts") || "";
+      const sig = params.get("signature") || params.get("sig") || "";
+      return { maGV, ts, sig };
+    };
+
+    const fromSearch = readFrom(window.location.search);
+    if (fromSearch && (fromSearch.maGV || (fromSearch.ts && fromSearch.sig))) {
+      return fromSearch;
+    }
+    const fromHash = readFrom(window.location.hash);
+    if (fromHash && (fromHash.maGV || (fromHash.ts && fromHash.sig))) {
+      return fromHash;
+    }
+    return { maGV: "", ts: "", sig: "" };
+  },
+
+  _handleParentMessage(event) {
+    if (!this.isAllowedParentOrigin(event.origin)) {
+      return;
+    }
+    const data = event.data;
+    if (!data || typeof data !== "object") return;
+
+    const resolvedMaGV = this.extractMaGvFromPayload(data);
+    if (resolvedMaGV && this._initialized) {
+      this.prefillMaGV(resolvedMaGV);
+    }
+
+    if (data.type === "SET_DTU_SSO") {
+      const ts = data.timestamp || data.ts;
+      const sig = data.signature || data.sig;
+      if (!resolvedMaGV || !ts || !sig) return;
+
+      this._safeSet("session", "KLGD_FROM_SET_DTU", "1");
+
+      // Nếu nhận được gói tin trước khi DOMContentLoaded/init() chạy xong -> lưu đệm để xử lý ngay khi init
+      if (!this._initialized) {
+        this._pendingSsoPayload = { maGV: resolvedMaGV, ts, sig };
+        return;
+      }
+
+      const isDifferentUser =
+        !this.currentUser ||
+        String(this.currentUser.maGV || "").trim().toUpperCase() !== resolvedMaGV.toUpperCase();
+
+      if (!this._ssoInProgress && isDifferentUser) {
+        this.processSsoLogin(resolvedMaGV, ts, sig);
       }
     }
-    return "*";
+  },
+
+  bindMessageListenerEarly() {
+    if (this._messageListenerBound) return;
+    this._messageListenerBound = true;
+    window.addEventListener("message", (event) => this._handleParentMessage(event));
   },
 
   async init() {
     if (this._initialized) return;
     this._initialized = true;
+    this.bindMessageListenerEarly();
 
-    const allowedOrigins = (window.APP_CONFIG && window.APP_CONFIG.ALLOWED_PARENT_ORIGINS) || [];
+    const inIframe = this._isInIframe();
+    if (inIframe) {
+      this._safeSet("session", "KLGD_FROM_SET_DTU", "1");
+    }
+    this.updateBackButtonVisibility();
 
-    // 1. Lắng nghe gói tin postMessage từ SET@DTU
-    window.addEventListener("message", async (event) => {
-      if (allowedOrigins.length > 0 && !allowedOrigins.includes(event.origin)) {
-        return;
-      }
-      const data = event.data;
-      if (!data || typeof data !== "object") return;
+    // 1. Ưu tiên xử lý gói tin SET_DTU_SSO đã đến sớm trước DOMContentLoaded
+    if (this._pendingSsoPayload) {
+      const pending = this._pendingSsoPayload;
+      this._pendingSsoPayload = null;
+      await this.processSsoLogin(pending.maGV, pending.ts, pending.sig);
+      return;
+    }
 
-      const resolvedMaGV = this.extractMaGvFromPayload(data);
-      if (resolvedMaGV) {
-        this.prefillMaGV(resolvedMaGV);
-      }
-
-      if (data.type === "SET_DTU_SSO") {
-        const ts = data.timestamp || data.ts;
-        const sig = data.signature || data.sig;
-        if (resolvedMaGV && ts && sig && !this._ssoInProgress && !this.currentUser) {
-          await this.processSsoLogin(resolvedMaGV, ts, sig);
-        }
-      }
-    });
-
-    // 2. Kiểm tra tham số SSO trên URL
-    const urlParams = new URLSearchParams(window.location.search);
-    const urlObj = {
-      maGV: urlParams.get("maGV"),
-      ma_gv: urlParams.get("ma_gv"),
-      username: urlParams.get("username"),
-      userCode: urlParams.get("userCode"),
-      user: urlParams.get("user")
-    };
-    const ssoMaGV = this.extractMaGvFromPayload(urlObj);
-    const ssoTs = urlParams.get("timestamp") || urlParams.get("ts");
-    const ssoSig = urlParams.get("signature") || urlParams.get("sig");
+    // 2. Kiểm tra tham số SSO trên URL (?maGV=...&ts=...&sig=... hoặc #...)
+    const { maGV: ssoMaGV, ts: ssoTs, sig: ssoSig } = this._extractUrlSsoParams();
 
     if (ssoMaGV) {
       this.prefillMaGV(ssoMaGV);
     }
 
     if (ssoMaGV && ssoTs && ssoSig) {
-      const cleanUrl = window.location.origin + window.location.pathname;
-      window.history.replaceState({}, document.title, cleanUrl);
+      this._safeSet("session", "KLGD_FROM_SET_DTU", "1");
+      this.updateBackButtonVisibility();
+      try {
+        const cleanUrl = window.location.origin + window.location.pathname;
+        window.history.replaceState({}, document.title, cleanUrl);
+      } catch (_) {
+        // Một số WebView/iframe hạn chế history.replaceState -> bỏ qua an toàn
+      }
       await this.processSsoLogin(ssoMaGV, ssoTs, ssoSig);
       return;
     }
 
-    // 3. Kiểm tra phiên làm việc còn hạn trong sessionStorage
-    const savedToken = sessionStorage.getItem(window.APP_CONFIG.STORAGE_TOKEN_KEY);
-    const savedUserRaw = sessionStorage.getItem(window.APP_CONFIG.STORAGE_USER_KEY);
+    // 3. Kiểm tra phiên làm việc còn hạn trong sessionStorage (an toàn khi storage bị chặn)
+    const cfg = window.APP_CONFIG || {};
+    const savedToken = this._safeGet("session", cfg.STORAGE_TOKEN_KEY);
+    const savedUserRaw = this._safeGet("session", cfg.STORAGE_USER_KEY);
     if (savedToken && savedUserRaw) {
       try {
         const userObj = JSON.parse(savedUserRaw);
         if (userObj && userObj.maGV) {
           this.onLoginSuccess(userObj, savedToken);
+          // Nếu đang trong iframe, vẫn báo sẵn sàng để SET@DTU đồng bộ nếu vừa đổi tài khoản
+          if (inIframe) {
+            this._postToParent({ type: "KLGD_IFRAME_READY" });
+          }
           return;
         }
-      } catch (e) {
+      } catch (_) {
         this.logout(true);
       }
     }
 
-    // 4. Nếu nằm trong iframe của SET@DTU, phát tín hiệu xin thông tin SSO
-    if (window.self !== window.top) {
-      const btnBack = document.getElementById("btnBackToSetDtu");
-      if (btnBack) btnBack.hidden = false;
-      window.parent.postMessage({ type: "KLGD_IFRAME_READY" }, this._resolveParentTargetOrigin());
+    // 4. Nếu nằm trong iframe của SET@DTU, hiện trạng thái chờ ngắn và phát tín hiệu xin SSO
+    if (inIframe) {
+      const ssoBox = document.getElementById("ssoLoadingBox");
+      const loginForm = document.getElementById("loginForm");
+      if (ssoBox) ssoBox.hidden = false;
+      if (loginForm) loginForm.hidden = true;
+
+      this._postToParent({ type: "KLGD_IFRAME_READY" });
+      setTimeout(() => {
+        if (!this.currentUser && !this._ssoInProgress) {
+          this._postToParent({ type: "KLGD_IFRAME_READY" });
+        }
+      }, 600);
+
+      // Nếu sau 2.5s không nhận được gói tin SSO từ trang cha -> mở form đăng nhập thủ công để không bị treo
+      clearTimeout(this._ssoFallbackTimer);
+      this._ssoFallbackTimer = setTimeout(() => {
+        if (!this.currentUser && !this._ssoInProgress) {
+          if (ssoBox) ssoBox.hidden = true;
+          if (loginForm) loginForm.hidden = false;
+        }
+      }, 2500);
     } else {
       const ssoBox = document.getElementById("ssoLoadingBox");
       const loginForm = document.getElementById("loginForm");
@@ -148,6 +309,7 @@ window.AuthModule = {
   async processSsoLogin(maGV, ts, sig) {
     if (this._ssoInProgress) return;
     this._ssoInProgress = true;
+    clearTimeout(this._ssoFallbackTimer);
     this.prefillMaGV(maGV);
 
     const ssoBox = document.getElementById("ssoLoadingBox");
@@ -233,7 +395,10 @@ window.AuthModule = {
 
   normalizeUserRoles(userObj) {
     const roleUpper = String(userObj.role || "").trim().toUpperCase();
-    const isAdmin = ["ADMIN", "PDT", "PHÒNG ĐÀO TẠO", "SUPERADMIN"].some(r => roleUpper.includes(r));
+    const isAdmin = Boolean(
+      userObj.isAdmin === true ||
+      ["ADMIN", "PDT", "PHÒNG ĐÀO TẠO", "SUPERADMIN"].some(r => roleUpper.includes(r))
+    );
     return {
       ...userObj,
       isAdmin: isAdmin,
@@ -242,18 +407,22 @@ window.AuthModule = {
   },
 
   onLoginSuccess(rawUserObj, token) {
+    clearTimeout(this._ssoFallbackTimer);
     const userObj = this.normalizeUserRoles(rawUserObj);
     this.currentUser = userObj;
     window.currentUser = userObj;
     window.CURRENT_SESSION_TOKEN = token;
 
-    sessionStorage.setItem(window.APP_CONFIG.STORAGE_TOKEN_KEY, token);
-    sessionStorage.setItem(window.APP_CONFIG.STORAGE_USER_KEY, JSON.stringify(userObj));
+    const cfg = window.APP_CONFIG || {};
+    this._safeSet("session", cfg.STORAGE_TOKEN_KEY, token);
+    this._safeSet("session", cfg.STORAGE_USER_KEY, JSON.stringify(userObj));
 
     const overlay = document.getElementById("loginOverlay");
     const main = document.getElementById("mainContainer");
     if (overlay) overlay.hidden = true;
     if (main) main.hidden = false;
+
+    this.updateBackButtonVisibility();
 
     const roleLabel = userObj.isAdmin ? "ADMIN" : (userObj.role || "Giảng viên");
     const badge = document.getElementById("userInfoBadge");
@@ -273,8 +442,12 @@ window.AuthModule = {
     }
 
     if (window.TeachersModule) {
-      window.TeachersModule.checkMasterLockOnStartup();
-      window.TeachersModule.reloadTeachersList();
+      if (typeof window.TeachersModule.initStartupData === "function") {
+        window.TeachersModule.initStartupData();
+      } else {
+        window.TeachersModule.checkMasterLockOnStartup();
+        window.TeachersModule.reloadTeachersList();
+      }
     }
 
     if ((userObj.isAdmin || userObj.isManager) && window.CoursesModule) {
@@ -283,19 +456,29 @@ window.AuthModule = {
   },
 
   backToSetDtu() {
-    if (window.self !== window.top) {
-      window.parent.postMessage({ type: "KLGD_CLOSE_IFRAME" }, this._resolveParentTargetOrigin());
-    } else if (window.APP_CONFIG && window.APP_CONFIG.SET_DTU_URL) {
+    if (this._isInIframe()) {
+      this._postToParent({ type: "KLGD_CLOSE_IFRAME" });
+      return;
+    }
+    try {
+      if (window.opener && !window.opener.closed) {
+        window.opener.focus();
+        window.close();
+        return;
+      }
+    } catch (_) {}
+    if (window.APP_CONFIG && window.APP_CONFIG.SET_DTU_URL) {
       window.location.href = window.APP_CONFIG.SET_DTU_URL;
     }
   },
 
   logout(silent = false) {
+    clearTimeout(this._ssoFallbackTimer);
     const cfg = window.APP_CONFIG || {};
-    sessionStorage.removeItem(cfg.STORAGE_TOKEN_KEY);
-    sessionStorage.removeItem(cfg.STORAGE_USER_KEY);
-    localStorage.removeItem(cfg.STORAGE_TOKEN_KEY);
-    localStorage.removeItem(cfg.STORAGE_USER_KEY);
+    this._safeRemove("session", cfg.STORAGE_TOKEN_KEY);
+    this._safeRemove("session", cfg.STORAGE_USER_KEY);
+    this._safeRemove("local", cfg.STORAGE_TOKEN_KEY);
+    this._safeRemove("local", cfg.STORAGE_USER_KEY);
 
     window.CURRENT_SESSION_TOKEN = "";
     this.currentUser = null;
@@ -310,6 +493,9 @@ window.AuthModule = {
     if (window.TeachersModule) {
       window.TeachersModule.allTeachers = [];
       window.TeachersModule.filteredTeachers = [];
+      window.TeachersModule.globalIsMasterLocked = false;
+      const masterBanner = document.getElementById("masterLockBanner");
+      if (masterBanner) masterBanner.hidden = true;
     }
     if (window.CoursesModule) {
       window.CoursesModule.allClasses = [];
@@ -320,6 +506,9 @@ window.AuthModule = {
     if (window.DetailsModule) {
       window.DetailsModule.currentMaGV = null;
       window.DetailsModule.hasUnsavedChanges = false;
+      window.DetailsModule.isLocked = false;
+      window.DetailsModule.isMasterLocked = false;
+      window.DetailsModule.isIndividualLocked = false;
       window.DetailsModule.catalogList = [];
     }
 
@@ -339,6 +528,9 @@ window.AuthModule = {
     if (ssoBox) ssoBox.hidden = true;
   }
 };
+
+// Lắng nghe gói tin SET_DTU_SSO ngay khi file JS nạp xong (không chờ DOMContentLoaded)
+window.AuthModule.bindMessageListenerEarly();
 
 window.AuthSso = window.AuthModule;
 window.AuthSSO = window.AuthModule;

@@ -15,6 +15,14 @@ window.APP_CONFIG = {
     "https://thanhhuynh8989-stack.github.io",
     "https://set.duytan.edu.vn",
     "https://script.google.com",
-    "http://localhost:3000"
+    "https://script.googleusercontent.com",
+    "http://localhost:3000",
+    "http://127.0.0.1:3000"
+  ],
+
+  // Google Apps Script HtmlService chạy trong sandbox https://n-<id>-0lu-script.googleusercontent.com
+  ALLOWED_PARENT_ORIGIN_PATTERNS: [
+    /^https:\/\/([a-z0-9-]+\.)+googleusercontent\.com$/i,
+    /^https:\/\/([a-z0-9-]+\.)*duytan\.edu\.vn$/i
   ]
 };
