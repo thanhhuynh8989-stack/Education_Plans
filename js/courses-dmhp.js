@@ -400,8 +400,10 @@ window.CoursesModule = {
               ${opts}
             </select>
             <label>Hệ số:</label>
-            <input type="text" inputmode="decimal" value="${esc(p.coefficient ?? "")}"
+            <input type="text" inputmode="decimal" autocomplete="off" value="${esc(p.coefficient ?? "")}"
+                   placeholder="VD: 0.6 hoặc 0,6"
                    oninput="window.CoursesModule.updatePair(${uid}, ${idx}, 'coefficient', this.value)"
+                   onblur="if(window.AppUtils && this.value.trim()!==''){ this.value = window.AppUtils.formatDecimalInput(this.value, '', 4); window.CoursesModule.updatePair(${uid}, ${idx}, 'coefficient', this.value); }"
                    style="width:100px;" aria-label="Hệ số học phần">
           </div>
         </div>
@@ -464,8 +466,11 @@ window.CoursesModule = {
       }
       item.pairs[idx].classType = val;
     } else {
-      const cleanVal = String(val).replace(",", ".").trim();
-      item.pairs[idx].coefficient = cleanVal !== "" && !isNaN(Number(cleanVal)) ? Number(cleanVal) : "";
+      const trimmed = String(val ?? "").trim();
+      const parsed = window.AppUtils && typeof window.AppUtils.parseDecimalInput === "function"
+        ? window.AppUtils.parseDecimalInput(trimmed, NaN)
+        : Number(trimmed.replace(/,/g, "."));
+      item.pairs[idx].coefficient = trimmed !== "" && Number.isFinite(parsed) && parsed >= 0 ? parsed : "";
     }
 
     const card = document.getElementById(`dmhp-card-${uid}`);

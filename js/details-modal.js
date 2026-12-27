@@ -62,7 +62,30 @@ window.DetailsModule = {
   },
 
   parseNum(val, fallback = 0) {
-    return window.AppUtils ? window.AppUtils.parseNumber(val, fallback) : (parseFloat(val) || fallback);
+    if (window.AppUtils && typeof window.AppUtils.parseDecimalInput === "function") {
+      return window.AppUtils.parseDecimalInput(val, fallback);
+    }
+    if (window.AppUtils && typeof window.AppUtils.parseNumber === "function") {
+      return window.AppUtils.parseNumber(val, fallback);
+    }
+    const n = parseFloat(String(val ?? "").replace(/,/g, "."));
+    return Number.isFinite(n) ? n : fallback;
+  },
+
+  parseTotalNum(val, fallback = 0) {
+    return window.AppUtils && typeof window.AppUtils.parseNumber === "function"
+      ? window.AppUtils.parseNumber(val, fallback)
+      : this.parseNum(val, fallback);
+  },
+
+  normalizeDecimalFieldEl(el, minVal = 0, fallbackVal = 0, isInt = false) {
+    if (!el) return;
+    let num = this.parseNum(el.value, fallbackVal);
+    if (!Number.isFinite(num) || num < minVal) num = Math.max(minVal, fallbackVal);
+    if (isInt) num = Math.round(num);
+    el.value = window.AppUtils && typeof window.AppUtils.formatDecimalInput === "function"
+      ? window.AppUtils.formatDecimalInput(num, String(fallbackVal), isInt ? 0 : 4)
+      : String(num);
   },
 
   roundNum(val, decimals = 2) {
@@ -901,7 +924,7 @@ window.DetailsModule = {
         <div class="field-grid-4 col-span-full">
           <div>
             <label class="field-label" for="newZ_soSV">Số sinh viên</label>
-            <input type="number" step="1" min="0" id="newZ_soSV" value="0" class="field-input" oninput="window.DetailsModule.onNewZoneSoSvInput()" />
+            <input type="text" inputmode="numeric" autocomplete="off" id="newZ_soSV" value="0" class="field-input" oninput="window.DetailsModule.onNewZoneSoSvInput()" onblur="window.DetailsModule.normalizeDecimalFieldEl(this, 0, 0, true)" />
           </div>
           <div>
             <label class="field-label" for="newZ_heSoLop">Hệ số lớp (công thức)</label>
@@ -909,11 +932,11 @@ window.DetailsModule = {
           </div>
           <div>
             <label class="field-label" for="newZ_heSoMon">Hệ số môn</label>
-            <input type="number" step="0.05" min="0.1" id="newZ_heSoMon" value="1" class="field-input" />
+            <input type="text" inputmode="decimal" autocomplete="off" id="newZ_heSoMon" value="1" placeholder="VD: 0.6 hoặc 0,6" class="field-input" onblur="window.DetailsModule.normalizeDecimalFieldEl(this, 0.1, 1, false)" />
           </div>
           <div>
             <label class="field-label" for="newZ_soGio">Giờ giảng dạy</label>
-            <input type="number" step="0.5" min="0" id="newZ_soGio" value="30" class="field-input" />
+            <input type="text" inputmode="decimal" autocomplete="off" id="newZ_soGio" value="30" placeholder="VD: 30 hoặc 22.5" class="field-input" onblur="window.DetailsModule.normalizeDecimalFieldEl(this, 0, 0, false)" />
           </div>
         </div>
       `;
@@ -927,11 +950,11 @@ window.DetailsModule = {
           </div>
           <div>
             <label class="field-label" for="newZ_soLuong">Số lượng</label>
-            <input type="number" step="0.5" min="0" id="newZ_soLuong" value="0" class="field-input" />
+            <input type="text" inputmode="decimal" autocomplete="off" id="newZ_soLuong" value="0" class="field-input" onblur="window.DetailsModule.normalizeDecimalFieldEl(this, 0, 0, false)" />
           </div>
           <div>
             <label class="field-label" for="newZ_heSo">Hệ số trung bình</label>
-            <input type="number" step="0.01" min="0.01" id="newZ_heSo" value="1" class="field-input" />
+            <input type="text" inputmode="decimal" autocomplete="off" id="newZ_heSo" value="1" placeholder="VD: 0.8 hoặc 0,8" class="field-input" onblur="window.DetailsModule.normalizeDecimalFieldEl(this, 0.01, 1, false)" />
           </div>
         </div>
       `;
@@ -944,11 +967,11 @@ window.DetailsModule = {
           </div>
           <div>
             <label class="field-label" for="newZ_soLuong">Số bài chấm</label>
-            <input type="number" step="1" min="0" id="newZ_soLuong" value="0" class="field-input" />
+            <input type="text" inputmode="numeric" autocomplete="off" id="newZ_soLuong" value="0" class="field-input" onblur="window.DetailsModule.normalizeDecimalFieldEl(this, 0, 0, true)" />
           </div>
           <div>
             <label class="field-label" for="newZ_heSo">Hệ số</label>
-            <input type="number" step="0.01" min="0.01" id="newZ_heSo" value="0.04" class="field-input" />
+            <input type="text" inputmode="decimal" autocomplete="off" id="newZ_heSo" value="0.04" placeholder="VD: 0.04 hoặc 0,04" class="field-input" onblur="window.DetailsModule.normalizeDecimalFieldEl(this, 0.01, 0.04, false)" />
           </div>
         </div>
       `;
@@ -961,11 +984,11 @@ window.DetailsModule = {
           </div>
           <div>
             <label class="field-label" for="newZ_soLuong">Số đề</label>
-            <input type="number" step="1" min="0" id="newZ_soLuong" value="2" class="field-input" />
+            <input type="text" inputmode="numeric" autocomplete="off" id="newZ_soLuong" value="2" class="field-input" onblur="window.DetailsModule.normalizeDecimalFieldEl(this, 0, 0, true)" />
           </div>
           <div>
             <label class="field-label" for="newZ_heSo">Hệ số</label>
-            <input type="number" step="0.05" min="0.05" id="newZ_heSo" value="0.8" class="field-input" />
+            <input type="text" inputmode="decimal" autocomplete="off" id="newZ_heSo" value="0.8" placeholder="VD: 0.8 hoặc 0,8" class="field-input" onblur="window.DetailsModule.normalizeDecimalFieldEl(this, 0.05, 0.8, false)" />
           </div>
         </div>
       `;
@@ -1018,7 +1041,7 @@ window.DetailsModule = {
           </div>
           <div>
             <label class="field-label" for="newZ_soTinChi">Số tín chỉ</label>
-            <input type="number" step="1" min="0" id="newZ_soTinChi" value="2" class="field-input" />
+            <input type="text" inputmode="numeric" autocomplete="off" id="newZ_soTinChi" value="2" class="field-input" onblur="window.DetailsModule.normalizeDecimalFieldEl(this, 0, 0, true)" />
           </div>
 
           ${zoneSpecificInputs}
@@ -1362,7 +1385,7 @@ window.DetailsModule = {
           <div class="field-grid-4">
             <div>
               <label class="field-label">Số sinh viên</label>
-              <input type="number" step="1" min="0" class="cls-field field-input" data-field="soSV" data-type="number" value="${svNum}" ${disabledAttr} />
+              <input type="text" inputmode="numeric" autocomplete="off" class="cls-field field-input" data-field="soSV" data-type="number" data-int="1" data-min="0" value="${svNum}" ${disabledAttr} />
             </div>
             <div>
               <label class="field-label">Hệ số lớp (công thức)</label>
@@ -1370,11 +1393,11 @@ window.DetailsModule = {
             </div>
             <div>
               <label class="field-label">Hệ số môn</label>
-              <input type="number" step="0.05" min="0.1" class="cls-field field-input" data-field="heSoMon" data-type="number" value="${this.parseNum(c.heSoMon, 1)}" ${disabledAttr} />
+              <input type="text" inputmode="decimal" autocomplete="off" class="cls-field field-input" data-field="heSoMon" data-type="number" data-min="0.1" data-fallback="1" value="${this.parseNum(c.heSoMon, 1)}" ${disabledAttr} />
             </div>
             <div>
               <label class="field-label">Giờ giảng dạy</label>
-              <input type="number" step="0.5" min="0" class="cls-field field-input" data-field="soGio" data-type="number" value="${this.parseNum(c.soGio, 0)}" ${disabledAttr} />
+              <input type="text" inputmode="decimal" autocomplete="off" class="cls-field field-input" data-field="soGio" data-type="number" data-min="0" value="${this.parseNum(c.soGio, 0)}" ${disabledAttr} />
             </div>
           </div>
         `;
@@ -1387,7 +1410,7 @@ window.DetailsModule = {
           <div class="field-grid-4">
             <div>
               <label class="field-label">Số tín chỉ</label>
-              <input type="number" step="1" min="0" class="cls-field field-input" data-field="soTinChi" data-type="number" value="${this.parseNum(c.soTinChi ?? c.soTC, 0)}" ${disabledAttr} />
+              <input type="text" inputmode="numeric" autocomplete="off" class="cls-field field-input" data-field="soTinChi" data-type="number" data-int="1" data-min="0" value="${this.parseNum(c.soTinChi ?? c.soTC, 0)}" ${disabledAttr} />
             </div>
             <div>
               <label class="field-label">Đơn vị tính</label>
@@ -1395,11 +1418,11 @@ window.DetailsModule = {
             </div>
             <div>
               <label class="field-label">Số lượng</label>
-              <input type="number" step="0.5" min="0" class="cls-field field-input" data-field="soLuong" data-type="number" value="${this.parseNum(c.soLuong, 0)}" ${disabledAttr} />
+              <input type="text" inputmode="decimal" autocomplete="off" class="cls-field field-input" data-field="soLuong" data-type="number" data-min="0" value="${this.parseNum(c.soLuong, 0)}" ${disabledAttr} />
             </div>
             <div>
               <label class="field-label">Hệ số trung bình</label>
-              <input type="number" step="0.01" min="0.01" class="cls-field field-input" data-field="heSo" data-type="number" value="${this.parseNum(c.heSo, 1)}" ${disabledAttr} />
+              <input type="text" inputmode="decimal" autocomplete="off" class="cls-field field-input" data-field="heSo" data-type="number" data-min="0.01" data-fallback="1" value="${this.parseNum(c.heSo, 1)}" ${disabledAttr} />
             </div>
           </div>
         `;
@@ -1416,11 +1439,11 @@ window.DetailsModule = {
             </div>
             <div>
               <label class="field-label">Số lượng (Bài)</label>
-              <input type="number" step="1" min="0" class="cls-field field-input" data-field="soLuong" data-type="number" value="${this.parseNum(c.soLuong, 0)}" ${disabledAttr} />
+              <input type="text" inputmode="numeric" autocomplete="off" class="cls-field field-input" data-field="soLuong" data-type="number" data-int="1" data-min="0" value="${this.parseNum(c.soLuong, 0)}" ${disabledAttr} />
             </div>
             <div>
               <label class="field-label">Hệ số</label>
-              <input type="number" step="0.01" min="0.01" class="cls-field field-input" data-field="heSo" data-type="number" value="${this.parseNum(c.heSo, 0.04)}" ${disabledAttr} />
+              <input type="text" inputmode="decimal" autocomplete="off" class="cls-field field-input" data-field="heSo" data-type="number" data-min="0.01" data-fallback="0.04" value="${this.parseNum(c.heSo, 0.04)}" ${disabledAttr} />
             </div>
           </div>
         `;
@@ -1437,11 +1460,11 @@ window.DetailsModule = {
             </div>
             <div>
               <label class="field-label">Số lượng (Đề)</label>
-              <input type="number" step="1" min="0" class="cls-field field-input" data-field="soDe" data-type="number" value="${this.parseNum(c.soDe, 0)}" ${disabledAttr} />
+              <input type="text" inputmode="numeric" autocomplete="off" class="cls-field field-input" data-field="soDe" data-type="number" data-int="1" data-min="0" value="${this.parseNum(c.soDe, 0)}" ${disabledAttr} />
             </div>
             <div>
               <label class="field-label">Hệ số</label>
-              <input type="number" step="0.05" min="0.05" class="cls-field field-input" data-field="heSo" data-type="number" value="${this.parseNum(c.heSo, 0.8)}" ${disabledAttr} />
+              <input type="text" inputmode="decimal" autocomplete="off" class="cls-field field-input" data-field="heSo" data-type="number" data-min="0.05" data-fallback="0.8" value="${this.parseNum(c.heSo, 0.8)}" ${disabledAttr} />
             </div>
           </div>
         `;
@@ -1494,7 +1517,7 @@ window.DetailsModule = {
       const summerInput = c.hasSummer ? `
         <div>
           <label class="field-label">Học kỳ Hè (Cột O)</label>
-          <input type="number" step="0.5" min="0" class="cls-field field-input" data-field="hocKyHe" data-type="number" value="${this.parseNum(c.hocKyHe, 0)}" ${disabledAttr} />
+          <input type="text" inputmode="decimal" autocomplete="off" class="cls-field field-input" data-field="hocKyHe" data-type="number" data-min="0" value="${this.parseNum(c.hocKyHe, 0)}" ${disabledAttr} />
         </div>
       ` : "";
 
@@ -1507,11 +1530,11 @@ window.DetailsModule = {
           <div class="${gridClass}">
             <div>
               <label class="field-label">Học kỳ I (Cột M)</label>
-              <input type="number" step="0.5" min="0" class="cls-field field-input" data-field="hocKy1" data-type="number" value="${this.parseNum(c.hocKy1, 0)}" ${disabledAttr} />
+              <input type="text" inputmode="decimal" autocomplete="off" class="cls-field field-input" data-field="hocKy1" data-type="number" data-min="0" value="${this.parseNum(c.hocKy1, 0)}" ${disabledAttr} />
             </div>
             <div>
               <label class="field-label">Học kỳ II (Cột N)</label>
-              <input type="number" step="0.5" min="0" class="cls-field field-input" data-field="hocKy2" data-type="number" value="${this.parseNum(c.hocKy2, 0)}" ${disabledAttr} />
+              <input type="text" inputmode="decimal" autocomplete="off" class="cls-field field-input" data-field="hocKy2" data-type="number" data-min="0" value="${this.parseNum(c.hocKy2, 0)}" ${disabledAttr} />
             </div>
             ${summerInput}
           </div>
@@ -1540,7 +1563,7 @@ window.DetailsModule = {
           ${titleEditorHtml}
           <div>
             <label class="field-label">Giờ quy chuẩn (Cột N — Ô ${this.escapeHtml(c.cellN)})</label>
-            <input type="number" step="0.5" min="0" class="cls-field field-input" data-field="cotN" data-type="number" value="${this.parseNum(c.cotN, 0)}" ${disabledAttr} />
+            <input type="text" inputmode="decimal" autocomplete="off" class="cls-field field-input" data-field="cotN" data-type="number" data-min="0" value="${this.parseNum(c.cotN, 0)}" ${disabledAttr} />
           </div>
         </div>
       `;
@@ -1550,14 +1573,29 @@ window.DetailsModule = {
   bindCardInputEvents(containerEl) {
     containerEl.querySelectorAll(".cls-field").forEach(input => {
       const eventName = input.tagName === "SELECT" ? "change" : "input";
-      input.addEventListener(eventName, (e) => {
+
+      const applyFieldUpdate = (targetEl, isBlur = false) => {
         if (this.isLocked) return;
-        const card = e.target.closest(".class-item-card");
+        const card = targetEl.closest(".class-item-card");
         if (!card) return;
         const idx = Number(card.dataset.idx);
-        const field = e.target.dataset.field;
-        const fType = e.target.dataset.type;
-        const val = fType === "number" ? this.parseNum(e.target.value, 0) : e.target.value;
+        const field = targetEl.dataset.field;
+        const fType = targetEl.dataset.type;
+
+        let val;
+        if (fType === "number") {
+          const minVal = targetEl.dataset.min !== undefined ? Number(targetEl.dataset.min) : 0;
+          const fallbackVal = targetEl.dataset.fallback !== undefined ? Number(targetEl.dataset.fallback) : 0;
+          const isInt = targetEl.dataset.int === "1";
+          if (isBlur) {
+            this.normalizeDecimalFieldEl(targetEl, minVal, fallbackVal, isInt);
+          }
+          val = this.parseNum(targetEl.value, fallbackVal);
+          if (!Number.isFinite(val) || val < 0) val = Math.max(0, fallbackVal);
+          if (isInt) val = Math.round(val);
+        } else {
+          val = targetEl.value;
+        }
 
         const targetList = this.zonesData[this.currentZone];
         const row = targetList[idx];
@@ -1616,9 +1654,16 @@ window.DetailsModule = {
             : `Tổng vùng: ${zoneTotals.total.toFixed(2)} giờ (HK I: ${zoneTotals.hk1.toFixed(2)} • HK II: ${zoneTotals.hk2.toFixed(2)} • HK Hè: ${zoneTotals.hkHe.toFixed(2)})`;
         }
 
-        this.enableSaveBtn();
+        if (!isBlur) {
+          this.enableSaveBtn();
+        }
         this.updateHeaderSummary();
-      });
+      };
+
+      input.addEventListener(eventName, (e) => applyFieldUpdate(e.target, false));
+      if (input.dataset.type === "number") {
+        input.addEventListener("blur", (e) => applyFieldUpdate(e.target, true));
+      }
     });
   },
 
@@ -1849,7 +1894,7 @@ window.DetailsModule = {
       // Cập nhật ngay Tổng giờ quy chuẩn (cột Q DS_GV) trên giao diện từ giá trị thực tế backend trả về
       const returnedHours = res.gioQuyChuan ?? res.totalQuyChuan ?? res.data?.gioQuyChuan;
       const effectiveHours = (returnedHours !== undefined && returnedHours !== null && returnedHours !== "")
-        ? this.roundNum(this.parseNum(returnedHours, breakdown.grandTotal), 2)
+        ? this.roundNum(this.parseTotalNum(returnedHours, breakdown.grandTotal), 2)
         : breakdown.grandTotal;
 
       if (this.currentTeacherInfo) {

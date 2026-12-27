@@ -30,13 +30,50 @@ window.AppUtils = {
   },
 
   /**
-   * Chuyển chuỗi số (hỗ trợ cả dấu phẩy "," kiểu Việt Nam và dấu chấm ".") thành số thực.
+   * Chuẩn hóa số thập phân cho các ô nhập liệu (< 1000: Hệ số, Giờ giảng, Số SV, Số lượng, NCKH...).
+   * Vì dữ liệu nhập chắc chắn < 1000, mọi dấu phẩy (",") hoặc dấu chấm (".") đều được quy chuẩn
+   * là dấu thập phân chuẩn JS Number (tránh hiểu nhầm dấu phẩy/chấm thành phân cách hàng nghìn
+   * như "1,250" -> 1.25, "0,6" -> 0.6, "0.6" -> 0.6).
+   */
+  parseDecimalInput(val, fallback = 0) {
+    if (typeof val === "number") return Number.isFinite(val) ? val : fallback;
+    if (val === null || val === undefined || val === "") return fallback;
+    let s = String(val).replace(/\s+/g, "").replace(/[^\d.,-]/g, "");
+    if (!s || s === "-" || s === "." || s === ",") return fallback;
+
+    // Quy toàn bộ dấu phẩy (",") về dấu chấm (".")
+    s = s.replace(/,/g, ".");
+    // Nếu người dùng lỡ gõ nhiều hơn 1 dấu chấm (vd "1.2.5"), giữ dấu chấm cuối làm phần thập phân
+    const dotParts = s.split(".");
+    if (dotParts.length > 2) {
+      const dec = dotParts.pop();
+      s = dotParts.join("") + "." + dec;
+    }
+    const num = Number(s);
+    return Number.isFinite(num) ? num : fallback;
+  },
+
+  /**
+   * Định dạng giá trị nhập số về chuỗi dấu chấm chuẩn khi blur (vd "0,6" -> "0.6", "1,250" -> "1.25").
+   */
+  formatDecimalInput(val, fallback = "", maxDecimals = 4) {
+    if (val === null || val === undefined || String(val).trim() === "") return fallback;
+    const parsed = this.parseDecimalInput(val, NaN);
+    if (!Number.isFinite(parsed)) return fallback;
+    const factor = Math.pow(10, maxDecimals);
+    const cleaned = Math.round((parsed + Number.EPSILON) * factor) / factor;
+    return String(cleaned);
+  },
+
+  /**
+   * Chuyển chuỗi số (hỗ trợ cả dấu phẩy "," kiểu Việt Nam và dấu chấm ".", kể cả tổng >= 1000 như "1.027,80")
+   * thành số thực JS Number chuẩn.
    */
   parseNumber(val, fallback = 0) {
     if (typeof val === "number") return Number.isFinite(val) ? val : fallback;
     if (val === null || val === undefined || val === "") return fallback;
-    let s = String(val).trim();
-    if (!s) return fallback;
+    let s = String(val).replace(/\s+/g, "").replace(/[^\d.,-]/g, "");
+    if (!s || s === "-" || s === "." || s === ",") return fallback;
     // Nếu có cả dấu chấm và dấu phẩy: xác định dấu thập phân theo ký tự cuối cùng
     if (s.includes(",") && s.includes(".")) {
       if (s.lastIndexOf(",") > s.lastIndexOf(".")) {
@@ -45,7 +82,19 @@ window.AppUtils = {
         s = s.replace(/,/g, "");
       }
     } else if (s.includes(",")) {
-      s = s.replace(",", ".");
+      const commaParts = s.split(",");
+      if (commaParts.length > 2) {
+        const dec = commaParts.pop();
+        s = commaParts.join("") + "." + dec;
+      } else {
+        s = s.replace(",", ".");
+      }
+    } else if (s.includes(".")) {
+      const dotParts = s.split(".");
+      if (dotParts.length > 2) {
+        const dec = dotParts.pop();
+        s = dotParts.join("") + "." + dec;
+      }
     }
     const num = Number(s);
     return Number.isFinite(num) ? num : fallback;
