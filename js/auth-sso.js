@@ -406,15 +406,49 @@ window.AuthModule = {
   },
 
   normalizeUserRoles(userObj) {
-    const roleUpper = String(userObj.role || "").trim().toUpperCase();
+    const safeObj = userObj || {};
+    const roleUpper = String(safeObj.role || safeObj.chucVu || safeObj.kyHieuChucVu || "").trim().toUpperCase();
     const isAdmin = Boolean(
-      userObj.isAdmin === true ||
-      ["ADMIN", "PDT", "PHÒNG ĐÀO TẠO", "SUPERADMIN"].some(r => roleUpper.includes(r))
+      safeObj.isAdmin === true ||
+      ["ADMIN", "PDT", "PHÒNG ĐÀO TẠO", "PHONG DAO TAO", "SUPERADMIN"].some(r => roleUpper.includes(r))
     );
+    const isManagerByTitle = [
+      "TBM", "TK", "PK", "PTK", "CNK", "PCNK",
+      "TRƯỞNG BỘ MÔN", "TRUONG BO MON",
+      "TRƯỞNG KHOA", "TRUONG KHOA",
+      "PHÓ KHOA", "PHO KHOA",
+      "PHÓ TRƯỞNG KHOA", "PHO TRUONG KHOA",
+      "QUẢN LÝ", "QUAN LY", "MANAGER"
+    ].some(r => roleUpper === r || roleUpper.includes(r));
+
     return {
-      ...userObj,
+      ...safeObj,
+      role: safeObj.role || safeObj.chucVu || (isAdmin ? "ADMIN" : "GV"),
       isAdmin: isAdmin,
-      isManager: Boolean(userObj.isManager || isAdmin)
+      isManager: Boolean(safeObj.isManager || isAdmin || isManagerByTitle)
+    };
+  },
+
+  /**
+   * Chỉ cấp quản lý (TBM, TK, PK, ADMIN) mới được duyệt lớp ngoài danh mục TKB lên TKB nguồn.
+   */
+  canApproveNonTkbClasses(userObj = this.currentUser) {
+    const u = this.normalizeUserRoles(userObj || {});
+    return Boolean(u.isAdmin || u.isManager);
+  },
+
+  /**
+   * Trả về thông tin định danh người thao tác để ghi lịch sử chỉnh sửa vào cột AK (Log_Update) trên TKB.
+   */
+  getAuditUserMeta(fallbackMaGV = "") {
+    const u = this.normalizeUserRoles(this.currentUser || {});
+    const roleCode = u.isAdmin ? "ADMIN" : String(u.role || u.chucVu || (u.isManager ? "QL" : "GV")).trim();
+    return {
+      requesterMaGV: String(u.maGV || fallbackMaGV || "").trim(),
+      requesterName: String(u.hoTen || "").trim(),
+      requesterRole: roleCode,
+      isAdmin: Boolean(u.isAdmin),
+      isManager: Boolean(u.isManager)
     };
   },
 

@@ -8,7 +8,7 @@
   <meta name="description" content="Hệ thống Quản lý & Thống kê Kế hoạch Khối lượng Đào tạo Đại học Duy Tân (Mẫu KL 01a – KL 04)">
   <title>Hệ Thống Quản Lý Khối Lượng Giảng Dạy - DTU</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%231a56db'/%3E%3Ctext x='50%25' y='54%25' dominant-baseline='middle' text-anchor='middle' font-size='36'%3E%F0%9F%8E%93%3C/text%3E%3C/svg%3E">
-  <link rel="stylesheet" href="css/style.css?v=22">
+  <link rel="stylesheet" href="css/style.css?v=23">
   <script async src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 </head>
 <body>
@@ -127,6 +127,7 @@
             </select>
             <select id="filterStatusSelect" aria-label="Lọc theo trạng thái">
               <option value="">-- Mọi trạng thái --</option>
+              <option value="pending-sync">🔄 Chờ đồng bộ TKB</option>
               <option value="unlocked">🔓 Đang mở</option>
               <option value="locked">🔒 Đã khóa</option>
               <option value="zero">⚠️ Chưa có giờ (0h)</option>
@@ -145,6 +146,9 @@
             <button type="button" class="btn-secondary" onclick="window.TeachersModule.reloadTeachersList()">
               🔄 Làm mới
             </button>
+            <button type="button" id="btnToggleSmartSync" class="btn-outline manager-only" hidden onclick="window.TeachersModule.toggleSmartSyncPanel()">
+              ⚙️ Tùy chọn Đồng bộ
+            </button>
             <button type="button" id="btnBatchSync" class="btn-info manager-only" hidden onclick="window.TeachersModule.startSyncSelectedTeachers()">
               ⚡ Đồng bộ TKB → File cá nhân
             </button>
@@ -157,6 +161,51 @@
             <button type="button" class="btn-outline" onclick="window.ReportsModule.openLatestReportLink()">
               🔗 Mở File Bảng kê cá nhân
             </button>
+          </div>
+        </div>
+
+        <!-- BẢNG CẤU HÌNH ĐỒNG BỘ THÔNG MINH THEO TỪNG DÒNG (SMART MERGE) -->
+        <div id="smartSyncOptionsPanel" class="smart-sync-panel" hidden>
+          <div class="smart-sync-header">
+            <strong>⚙️ Cấu hình Đồng bộ Thông minh (Row-Level Smart Merge)</strong>
+            <span class="smart-sync-hint">Bảo toàn 100% Số đề V4, Vùng 5–8 và môn V3 không biến động</span>
+          </div>
+          <div class="smart-sync-grid">
+            <div>
+              <label class="field-label" for="syncSemesterScope">Phạm vi học kỳ cập nhật</label>
+              <select id="syncSemesterScope" class="field-input">
+                <option value="ALL">Tất cả học kỳ (HK I + HK II + HK Hè — Smart Merge)</option>
+                <option value="HK2_HE">Chỉ HK II &amp; HK Hè (Giữ nguyên 100% HK I)</option>
+                <option value="HK2">Chỉ Học kỳ II</option>
+                <option value="HE">Chỉ Học kỳ Hè</option>
+                <option value="HK1">Chỉ Học kỳ I</option>
+              </select>
+            </div>
+            <div>
+              <label class="field-label" for="syncMergeMode">Chế độ gộp dữ liệu</label>
+              <select id="syncMergeMode" class="field-input">
+                <option value="smart_sync">Đồng bộ chuẩn theo TKB (gỡ lớp chuyển GV, bảo toàn V4/V5–8)</option>
+                <option value="append_only">Chỉ bổ sung lớp mới (không tự xóa lớp ngoài TKB)</option>
+              </select>
+            </div>
+            <div>
+              <label class="field-label" for="syncLockedPolicy">Xử lý GV đang KHÓA (LOCK)</label>
+              <select id="syncLockedPolicy" class="field-input">
+                <option value="update_and_unlock">Cập nhật &amp; Tự mở khóa riêng GV có đổi lớp</option>
+                <option value="skip_locked">Bỏ qua GV đang bị khóa</option>
+                <option value="force_keep_lock">Cập nhật file &amp; cột Q, giữ nguyên trạng thái khóa</option>
+              </select>
+            </div>
+          </div>
+          <div class="smart-sync-checks">
+            <label class="checkbox-chip">
+              <input type="checkbox" id="syncOnlyPendingChk">
+              <span>Chỉ đồng bộ GV đang có trạng thái <strong>CHỜ_ĐỒNG_BỘ</strong></span>
+            </label>
+            <label class="checkbox-chip">
+              <input type="checkbox" id="syncPreserveSplitV2Chk" checked>
+              <span>Bảo toàn phân công chia nhóm Vùng 2 (INT/PRJ/CLC) đã có log</span>
+            </label>
           </div>
         </div>
 
@@ -267,6 +316,34 @@
             <select id="tkbSheetSelect"></select>
           </div>
 
+          <div class="smart-sync-panel" style="margin-top:12px;">
+            <div class="smart-sync-header">
+              <strong>⚙️ Tùy chọn Cập nhật lên sheet nguồn <code>MASTER!TKB</code></strong>
+            </div>
+            <div class="smart-sync-grid">
+              <div>
+                <label class="field-label" for="uploadSemesterScope">Phạm vi học kỳ cập nhật từ file Excel</label>
+                <select id="uploadSemesterScope" class="field-input">
+                  <option value="ALL">Tất cả học kỳ (Đối soát &amp; đánh dấu GV có thay đổi)</option>
+                  <option value="HK2_HE">Chỉ HK II &amp; HK Hè (Giữ nguyên 100% HK I trên TKB)</option>
+                  <option value="HK2">Chỉ Học kỳ II</option>
+                  <option value="HE">Chỉ Học kỳ Hè</option>
+                  <option value="HK1">Chỉ Học kỳ I</option>
+                </select>
+              </div>
+            </div>
+            <div class="smart-sync-checks">
+              <label class="checkbox-chip">
+                <input type="checkbox" id="uploadPreserveSplitV2Chk" checked>
+                <span>Giữ các dòng chia nhóm Vùng 2 (<code>INT/PRJ/CLC</code>) đã có log chỉnh sửa (cột AK)</span>
+              </label>
+              <label class="checkbox-chip">
+                <input type="checkbox" id="uploadMarkAffectedChk" checked>
+                <span>Tự động gắn <strong>CHỜ_ĐỒNG_BỘ</strong> vào <code>DS_GV</code> cho các GV có thay đổi lớp</span>
+              </label>
+            </div>
+          </div>
+
           <div class="upload-actions">
             <button type="button" id="btnUploadTkb" class="btn-primary" onclick="window.ReportsModule.uploadTkbExcel()">
               🚀 Tải lên &amp; Đồng bộ TKB
@@ -360,14 +437,14 @@
     </div>
   </dialog>
 
-  <script src="js/config.js?v=25"></script>
-  <script src="js/utils.js?v=25"></script>
-  <script src="js/api.js?v=25"></script>
-  <script src="js/auth-sso.js?v=25"></script>
-  <script src="js/teachers-ui.js?v=25"></script>
-  <script src="js/details-modal.js?v=25"></script>
-  <script src="js/courses-dmhp.js?v=25"></script>
-  <script src="js/reports-upload.js?v=25"></script>
-  <script src="js/main.js?v=25"></script>
+  <script src="js/config.js?v=26"></script>
+  <script src="js/utils.js?v=26"></script>
+  <script src="js/api.js?v=26"></script>
+  <script src="js/auth-sso.js?v=26"></script>
+  <script src="js/teachers-ui.js?v=26"></script>
+  <script src="js/details-modal.js?v=26"></script>
+  <script src="js/courses-dmhp.js?v=26"></script>
+  <script src="js/reports-upload.js?v=26"></script>
+  <script src="js/main.js?v=26"></script>
 </body>
 </html>

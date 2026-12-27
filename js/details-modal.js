@@ -1221,13 +1221,55 @@ window.DetailsModule = {
     this.renderCurrentZone(true);
   },
 
+  canApproveNonTkb() {
+    if (window.AuthModule && typeof window.AuthModule.canApproveNonTkbClasses === "function") {
+      return window.AuthModule.canApproveNonTkbClasses();
+    }
+    const u = (window.AuthModule && window.AuthModule.currentUser) || {};
+    return Boolean(u.isAdmin || u.isManager);
+  },
+
+  toggleApproveNonTkbItem(origIdx) {
+    if (this.isLocked || !["v1", "v2"].includes(this.currentZone)) return;
+    if (!this.canApproveNonTkb()) {
+      window.AppUtils.toast("Chỉ cấp quản lý (TBM, TK, PK, ADMIN) mới có quyền duyệt lớp ngoài TKB!", "error", 5000);
+      return;
+    }
+    const item = (this.zonesData[this.currentZone] || [])[origIdx];
+    if (!item || item.syncStatus !== "NOT_IN_TKB") return;
+
+    const auditMeta = (window.AuthModule && typeof window.AuthModule.getAuditUserMeta === "function")
+      ? window.AuthModule.getAuditUserMeta(this.currentMaGV)
+      : { requesterMaGV: "" };
+
+    item.approvedForTkb = !item.approvedForTkb;
+    item.approvedBy = item.approvedForTkb ? auditMeta.requesterMaGV : "";
+    item._edited = true;
+    this.enableSaveBtn();
+    this.renderCurrentZone();
+
+    const label = `${item.maChu || ""}${item.maSo || ""} (${item.khoiLop || ""})`.trim();
+    window.AppUtils.toast(
+      item.approvedForTkb
+        ? `✅ Đã duyệt lớp ${label} — bấm CẬP NHẬT để ghi vào TKB nguồn kèm thông tin người duyệt.`
+        : `↩️ Đã hủy trạng thái duyệt cho lớp ${label}.`,
+      item.approvedForTkb ? "success" : "info"
+    );
+  },
+
   renderSyncBadgeHtml(c) {
     if (!["v1", "v2"].includes(this.currentZone) || !c.syncStatus) return "";
     if (c.syncStatus === "NEW_FROM_TKB") {
       return `<span class="sync-badge new">🆕 Lớp mới từ TKB (Bấm CẬP NHẬT để lưu)</span>`;
     }
     if (c.syncStatus === "NOT_IN_TKB") {
-      return `<span class="sync-badge warn">⚠️ Ngoài danh mục TKB hiện tại (Tự nhập / Kỳ khác)</span>`;
+      if (c.approvedForTkb) {
+        return `<span class="sync-badge approved">✅ Quản lý đã duyệt — sẽ ghi lên TKB nguồn khi bấm CẬP NHẬT</span>`;
+      }
+      if (this.canApproveNonTkb()) {
+        return `<span class="sync-badge warn">⚠️ Lớp ngoài TKB — Cần TBM/TK/PK/ADMIN bấm Duyệt lên TKB hoặc Xóa</span>`;
+      }
+      return `<span class="sync-badge warn">⏳ Lớp ngoài TKB — Chờ TBM/TK/PK/ADMIN phê duyệt (chưa ghi vào TKB nguồn)</span>`;
     }
     return "";
   },
@@ -1470,10 +1512,24 @@ window.DetailsModule = {
         `;
       }
 
+      const showApproveBtn = !this.isLocked &&
+        ["v1", "v2"].includes(this.currentZone) &&
+        c.syncStatus === "NOT_IN_TKB" &&
+        this.canApproveNonTkb();
+
+      const approveBtnHtml = showApproveBtn ? `
+        <button type="button" class="${c.approvedForTkb ? "btn-secondary" : "btn-success"} btn-sm"
+                data-action="approve-non-tkb"
+                onclick="window.DetailsModule.toggleApproveNonTkbItem(${origIdx})">
+          ${c.approvedForTkb ? "↩️ Bỏ duyệt TKB" : "✅ Duyệt lớp lên TKB"}
+        </button>
+      ` : "";
+
       const deleteBtnHtml = this.isLocked ? "" : `
         <div class="card-actions-row">
+          ${approveBtnHtml}
           <button type="button" class="btn-danger-soft btn-sm" onclick="window.DetailsModule.removeItem(${origIdx})">
-            🗑️ Xóa dòng
+            🗑️ ${c.syncStatus === "NOT_IN_TKB" && this.canApproveNonTkb() ? "Từ chối / Xóa" : "Xóa dòng"}
           </button>
         </div>
       `;
@@ -1847,15 +1903,30 @@ window.DetailsModule = {
 
       const breakdown = this.calcKl01Breakdown();
       const tkbSyncChanges = this.computeTkbSyncDiff(normalizedZones.v1, normalizedZones.v2);
-      const currentUser = (window.AuthModule && window.AuthModule.currentUser) || {};
+      const auditMeta = (window.AuthModule && typeof window.AuthModule.getAuditUserMeta === "function")
+        ? window.AuthModule.getAuditUserMeta(this.currentMaGV)
+        : {
+            requesterMaGV: this.currentMaGV,
+            requesterName: this.currentHoTen,
+            requesterRole: "GV",
+            isAdmin: false,
+            isManager: false
+          };
+
+      const canApprove = this.canApproveNonTkb();
+      const approvedNonTkbKeys = canApprove
+        ? [...(this.zonesData.v1 || []), ...(this.zonesData.v2 || [])]
+            .filter(it => it && it.syncStatus === "NOT_IN_TKB" && it.approvedForTkb)
+            .map(it => this.getTkbClassKey(it))
+            .filter(Boolean)
+        : [];
 
       const res = await window.GasApi.call("saveTeacherDetails", {
         maGV: this.currentMaGV,
         hoTen: this.currentHoTen,
         fileUrl: this.fileUrl,
-        requesterMaGV: currentUser.maGV || this.currentMaGV,
-        isAdmin: Boolean(currentUser.isAdmin),
-        isManager: Boolean(currentUser.isManager),
+        ...auditMeta,
+        approvedNonTkbKeys,
         totalQuyChuan: breakdown.grandTotal,
         kl01Breakdown: {
           hk1: breakdown.hk1,
@@ -1880,10 +1951,15 @@ window.DetailsModule = {
         throw new Error((res && res.message) || "Máy chủ từ chối lưu bảng kê!");
       }
 
-      // Chỉ xóa nhãn "Mới từ TKB" và đánh dấu đã lưu khi backend xác nhận thành công
+      // Chỉ xóa nhãn "Mới từ TKB" và chuyển lớp đã được TBM/TK/PK/ADMIN duyệt thành MATCHED_TKB khi backend xác nhận thành công
+      const approvedSet = new Set(approvedNonTkbKeys);
       ["v1", "v2"].forEach(z => {
         (this.zonesData[z] || []).forEach(item => {
           if (item.syncStatus === "NEW_FROM_TKB") item.syncStatus = "MATCHED_TKB";
+          if (item.syncStatus === "NOT_IN_TKB" && approvedSet.has(this.getTkbClassKey(item))) {
+            item.syncStatus = "MATCHED_TKB";
+            item.approvedForTkb = false;
+          }
         });
       });
 
@@ -1913,9 +1989,13 @@ window.DetailsModule = {
         }
       }
 
+      const pendingCount = Number(res.pendingApprovalCount || (Array.isArray(res.pendingApprovalClasses) ? res.pendingApprovalClasses.length : 0));
+      const pendingNote = pendingCount > 0
+        ? ` • ⏳ ${pendingCount} lớp ngoài TKB đang chờ TBM/TK/PK/ADMIN duyệt`
+        : "";
       const tkbNote = res.tkbSyncSummary ? ` • ${res.tkbSyncSummary}` : "";
       const baseMsg = res.message || `Đã lưu bảng kê thành công (Tổng: ${effectiveHours.toFixed(2)} giờ QC)!`;
-      window.AppUtils.toast(`${baseMsg}${tkbNote}`, "success", 5000);
+      window.AppUtils.toast(`${baseMsg}${tkbNote}${pendingNote}`, pendingCount > 0 ? "warning" : "success", 6000);
 
       this.renderCurrentZone();
 

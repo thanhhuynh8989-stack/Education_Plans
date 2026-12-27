@@ -142,18 +142,47 @@ window.ReportsModule = {
       return;
     }
 
+    const scopeVal = document.getElementById("uploadSemesterScope")?.value || "ALL";
+    const scopeMap = {
+      ALL: ["1", "2", "HÈ"],
+      HK2_HE: ["2", "HÈ"],
+      HK2: ["2"],
+      HE: ["HÈ"],
+      HK1: ["1"]
+    };
+    const targetSemesters = scopeMap[scopeVal] || ["1", "2", "HÈ"];
+    const preserveSplitV2 = document.getElementById("uploadPreserveSplitV2Chk")?.checked !== false;
+    const markAffectedTeachers = document.getElementById("uploadMarkAffectedChk")?.checked !== false;
+    const auditMeta = (window.AuthModule && typeof window.AuthModule.getAuditUserMeta === "function")
+      ? window.AuthModule.getAuditUserMeta()
+      : {};
+
     btn.disabled = true;
     btn.textContent = "⏳ Đang đồng bộ lên Google Sheets...";
     if (logBox) {
-      logBox.innerHTML = `⏳ Đang gửi <strong>${rows.length}</strong> dòng từ sheet <strong>${esc(sheetName)}</strong> (${esc(this._cachedFileName)}) lên máy chủ...`;
+      logBox.innerHTML = `⏳ Đang gửi <strong>${rows.length}</strong> dòng từ sheet <strong>${esc(sheetName)}</strong> (${esc(this._cachedFileName)}) — Phạm vi: <strong>${esc(targetSemesters.join(", "))}</strong>...`;
     }
 
     try {
-      const res = await window.GasApi.call("importTkbData", { rows: rows });
+      const res = await window.GasApi.call("importTkbData", {
+        rows: rows,
+        targetSemesters: targetSemesters,
+        semesterScope: scopeVal,
+        preserveSplitV2: preserveSplitV2,
+        markAffectedTeachers: markAffectedTeachers,
+        ...auditMeta
+      });
       if (res && res.success) {
+        const affectedCount = Number(res.affectedCount || (Array.isArray(res.affectedMaGv) ? res.affectedMaGv.length : 0));
+        const affectedHint = affectedCount > 0
+          ? `<br/><span style="color:#1d4ed8;">🔄 Phát hiện <strong>${affectedCount}</strong> giảng viên có biến động lớp (đã đánh dấu CHỜ_ĐỒNG_BỘ). Chuyển sang Tab 1 để chạy Đồng bộ thông minh.</span>`
+          : "";
         const msg = esc(res.message || "Đồng bộ TKB thành công!");
-        if (logBox) logBox.innerHTML = `<span style="color:var(--success); font-weight:700;">✅ ${msg}</span>`;
-        window.AppUtils.toast(res.message || "Đồng bộ TKB thành công!", "success");
+        if (logBox) logBox.innerHTML = `<span style="color:var(--success); font-weight:700;">✅ ${msg}</span>${affectedHint}`;
+        window.AppUtils.toast(res.message || "Đồng bộ TKB thành công!", "success", 5500);
+        if (window.TeachersModule && typeof window.TeachersModule.reloadTeachersList === "function") {
+          window.TeachersModule.reloadTeachersList();
+        }
       } else {
         const msg = esc((res && res.message) || "Import thất bại!");
         if (logBox) logBox.innerHTML = `<span style="color:var(--danger); font-weight:700;">❌ ${msg}</span>`;
