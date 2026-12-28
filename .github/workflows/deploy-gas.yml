@@ -98,21 +98,24 @@ jobs:
           git add gas/
           git commit -m "chore(gas): import existing Education Plan Apps Script source files"
           git push -u origin "$BRANCH"
+          cat <<'PRBODY' > /tmp/pr_body.md
+          Pull Request tự động kéo toàn bộ mã nguồn hiện đang chạy trên Google Apps Script (`1exysBwEtmKUDPxjO7J67FRvWnD-nd4MwQXPyHi0muT_oz-2MCjA9frQ8`) vào thư mục `gas/` (giữ nguyên `gas/SyncPatch.gs`).
+
+          ### Bước tiếp theo trước khi Merge:
+          1. Kiểm tra file chứa `doPost(e)` vừa kéo về và đấu nối 6 action vào `SyncPatch.gs`:
+             - `saveTeacherDetails` → `handleSaveTeacherDetails_(payload, sessionUser)`
+             - `updateClassAssignment` → `handleUpdateClassAssignment_(payload, sessionUser)`
+             - `importTkbData` → `handleImportTkbData_(payload, sessionUser)`
+             - `startBatchSync` → `handleBatchSyncSmartMerge_(payload, sessionUser)`
+             - `getSpecialCourseRules` → `handleGetSpecialCourseRules_(payload, sessionUser)`
+             - `saveSpecialCourseRules` → `handleSaveSpecialCourseRules_(payload, sessionUser)`
+          2. Merge PR này vào `main` → GitHub Actions sẽ tự động kiểm tra cú pháp, `clasp push --force` và `clasp deploy` phiên bản Web App mới giữ nguyên URL hiện tại!
+          PRBODY
           gh pr create \
             --base main \
             --head "$BRANCH" \
             --title "chore(gas): Nhập mã nguồn hiện có từ Google Apps Script (Education Plan)" \
-            --body "Pull Request tự động kéo toàn bộ mã nguồn hiện đang chạy trên Google Apps Script (\`${{ env.GAS_SCRIPT_ID }}\`) vào thư mục \`gas/\` (giữ nguyên \`gas/SyncPatch.gs\`).
-
-### Bước tiếp theo trước khi Merge:
-1. Kiểm tra file chứa \`doPost(e)\` vừa kéo về và đấu nối 6 action vào \`SyncPatch.gs\`:
-   - \`saveTeacherDetails\` → \`handleSaveTeacherDetails_(payload, sessionUser)\`
-   - \`updateClassAssignment\` → \`handleUpdateClassAssignment_(payload, sessionUser)\`
-   - \`importTkbData\` → \`handleImportTkbData_(payload, sessionUser)\`
-   - \`startBatchSync\` → \`handleBatchSyncSmartMerge_(payload, sessionUser)\`
-   - \`getSpecialCourseRules\` → \`handleGetSpecialCourseRules_(payload, sessionUser)\`
-   - \`saveSpecialCourseRules\` → \`handleSaveSpecialCourseRules_(payload, sessionUser)\`
-2. Merge PR này vào \`main\` → GitHub Actions sẽ tự động kiểm tra cú pháp, \`clasp push --force\` và \`clasp deploy\` phiên bản Web App mới giữ nguyên URL hiện tại!" || \
+            --body-file /tmp/pr_body.md || \
           echo "::notice::Đã đẩy mã nguồn GAS lên nhánh $BRANCH. Nếu GitHub Actions chưa được bật quyền tự tạo PR, hãy mở PR tại: https://github.com/${GITHUB_REPOSITORY}/compare/main...${BRANCH}?expand=1"
 
       - name: Cleanup clasp credentials
