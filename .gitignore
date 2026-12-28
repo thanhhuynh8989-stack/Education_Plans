@@ -1,0 +1,8 @@
+# Bảo mật tuyệt đối: không bao giờ commit thông tin đăng nhập clasp/OAuth hay biến môi trường
+.clasprc.json
+**/.clasprc.json
+.env
+.env.*
+node_modules/
+.DS_Store
+Thumbs.db
