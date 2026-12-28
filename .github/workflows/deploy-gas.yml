@@ -1,0 +1,203 @@
+name: Deploy Google Apps Script (Education Plan)
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "gas/**"
+      - "!gas/README.md"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Chế độ thực thi"
+        required: true
+        default: "push_and_deploy"
+        type: choice
+        options:
+          - push_and_deploy
+          - pull_and_pr
+      deploy_description:
+        description: "Ghi chú phiên bản Deploy (tùy chọn)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: gas-deploy-education-plan
+  cancel-in-progress: false
+
+env:
+  GAS_SCRIPT_ID: "1exysBwEtmKUDPxjO7J67FRvWnD-nd4MwQXPyHi0muT_oz-2MCjA9frQ8"
+  DEFAULT_DEPLOYMENT_ID: "AKfycbz0_wG6J_R3FZk_rv75251mgV_lsaErVWhnSFd-tIghVETqM1d-LogzItMan5iKriaQ"
+
+jobs:
+  pull-existing-gas:
+    name: "📥 Kéo code GAS hiện có về repo (tạo PR an toàn)"
+    if: github.event_name == 'workflow_dispatch' && github.event.inputs.mode == 'pull_and_pr'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Verify CLASPRC_JSON secret
+        env:
+          CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+        run: |
+          if [ -z "$CLASPRC_JSON" ]; then
+            echo "::error::Thiếu GitHub Secret CLASPRC_JSON! Vui lòng xem hướng dẫn tại gas/README.md."
+            exit 1
+          fi
+          printf '%s' "$CLASPRC_JSON" > "$HOME/.clasprc.json"
+          chmod 600 "$HOME/.clasprc.json"
+
+      - name: Install @google/clasp
+        run: npm install -g @google/clasp@2.4.2
+
+      - name: Pull current GAS project into staging folder
+        run: |
+          mkdir -p /tmp/gas_pull
+          cp gas/.clasp.json /tmp/gas_pull/.clasp.json
+          cd /tmp/gas_pull
+          clasp pull
+          ls -la /tmp/gas_pull
+
+      - name: Merge pulled files into gas/ (preserving gas/SyncPatch.gs)
+        run: |
+          for f in /tmp/gas_pull/*; do
+            base="$(basename "$f")"
+            if [ "$base" = ".clasp.json" ] || [ "$base" = "SyncPatch.gs" ]; then
+              continue
+            fi
+            cp -R "$f" "gas/$base"
+          done
+          git status --short gas/
+
+      - name: Create Pull Request with pulled GAS sources
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [ -z "$(git status --porcelain gas/)" ]; then
+            echo "Không có file GAS mới nào khác biệt so với thư mục gas/ hiện tại."
+            exit 0
+          fi
+          BRANCH="chore/import-existing-gas-$(date +%Y%m%d-%H%M%S)"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -b "$BRANCH"
+          git add gas/
+          git commit -m "chore(gas): import existing Education Plan Apps Script source files"
+          git push -u origin "$BRANCH"
+          gh pr create \
+            --base main \
+            --head "$BRANCH" \
+            --title "chore(gas): Nhập mã nguồn hiện có từ Google Apps Script (Education Plan)" \
+            --body "Pull Request tự động kéo toàn bộ mã nguồn hiện đang chạy trên Google Apps Script (\`${{ env.GAS_SCRIPT_ID }}\`) vào thư mục \`gas/\` (giữ nguyên \`gas/SyncPatch.gs\`).
+
+### Bước tiếp theo trước khi Merge:
+1. Kiểm tra file chứa \`doPost(e)\` vừa kéo về và đấu nối 6 action vào \`SyncPatch.gs\`:
+   - \`saveTeacherDetails\` → \`handleSaveTeacherDetails_(payload, sessionUser)\`
+   - \`updateClassAssignment\` → \`handleUpdateClassAssignment_(payload, sessionUser)\`
+   - \`importTkbData\` → \`handleImportTkbData_(payload, sessionUser)\`
+   - \`startBatchSync\` → \`handleBatchSyncSmartMerge_(payload, sessionUser)\`
+   - \`getSpecialCourseRules\` → \`handleGetSpecialCourseRules_(payload, sessionUser)\`
+   - \`saveSpecialCourseRules\` → \`handleSaveSpecialCourseRules_(payload, sessionUser)\`
+2. Merge PR này vào \`main\` → GitHub Actions sẽ tự động kiểm tra cú pháp, \`clasp push --force\` và \`clasp deploy\` phiên bản Web App mới giữ nguyên URL hiện tại!" || \
+          echo "::notice::Đã đẩy mã nguồn GAS lên nhánh $BRANCH. Nếu GitHub Actions chưa được bật quyền tự tạo PR, hãy mở PR tại: https://github.com/${GITHUB_REPOSITORY}/compare/main...${BRANCH}?expand=1"
+
+      - name: Cleanup clasp credentials
+        if: always()
+        run: rm -f "$HOME/.clasprc.json"
+
+  push-and-deploy-gas:
+    name: "🚀 Kiểm tra an toàn, Push & Deploy GAS Web App"
+    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.mode == 'push_and_deploy')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Pre-flight Safety Guard (Chống ghi đè mất code GAS hiện có)
+        id: guard
+        run: |
+          if [ ! -f "gas/appsscript.json" ]; then
+            if [ "${{ github.event_name }}" = "push" ]; then
+              echo "::notice::Chưa thấy gas/appsscript.json — bỏ qua bước push GAS để bảo vệ dự án hiện có. Hãy thêm secret CLASPRC_JSON và chạy thủ công chế độ 'pull_and_pr' 1 lần đầu tiên (xem gas/README.md)."
+              echo "ready=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            else
+              echo "::error::CHẶN AN TOÀN: Chưa thấy gas/appsscript.json! Để tránh ghi đè mất dự án GAS hiện có, hãy chạy workflow với chế độ 'pull_and_pr' trước."
+              exit 1
+            fi
+          fi
+          if ! grep -Eq 'function[[:space:]]+doPost[[:space:]]*\(' gas/*.gs gas/*.js 2>/dev/null; then
+            echo "::error::CHẶN AN TOÀN: Không tìm thấy hàm doPost() trong thư mục gas/! Dừng deploy để tránh làm hỏng Web App."
+            exit 1
+          fi
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+          echo "✅ Safety guard passed: appsscript.json and doPost() verified."
+
+      - name: Syntax check all GAS .gs / .js files
+        run: |
+          shopt -s nullglob
+          for f in gas/*.gs gas/*.js; do
+            tmp="/tmp/syntax_$(basename "$f").js"
+            cp "$f" "$tmp"
+            echo "Checking syntax: $f"
+            node --check "$tmp"
+            rm -f "$tmp"
+          done
+          echo "✅ All GAS script files passed syntax check."
+
+      - name: Configure clasp credentials from CLASPRC_JSON secret
+        if: steps.guard.outputs.ready == 'true'
+        env:
+          CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+        run: |
+          if [ -z "$CLASPRC_JSON" ]; then
+            echo "::error::Thiếu GitHub Secret CLASPRC_JSON! Vui lòng xem hướng dẫn cài đặt 1 lần tại gas/README.md."
+            exit 1
+          fi
+          printf '%s' "$CLASPRC_JSON" > "$HOME/.clasprc.json"
+          chmod 600 "$HOME/.clasprc.json"
+
+      - name: Install @google/clasp
+        if: steps.guard.outputs.ready == 'true'
+        run: npm install -g @google/clasp@2.4.2
+
+      - name: Push code to Google Apps Script
+        if: steps.guard.outputs.ready == 'true'
+        working-directory: gas
+        run: clasp push --force
+
+      - name: Deploy new version to existing Web App Deployment ID (giữ nguyên URL)
+        if: steps.guard.outputs.ready == 'true'
+        working-directory: gas
+        env:
+          CUSTOM_DEPLOYMENT_ID: ${{ secrets.GAS_DEPLOYMENT_ID }}
+          INPUT_DESC: ${{ github.event.inputs.deploy_description }}
+        run: |
+          DEPLOY_ID="${CUSTOM_DEPLOYMENT_ID:-$DEFAULT_DEPLOYMENT_ID}"
+          SHORT_SHA="${GITHUB_SHA::7}"
+          DESC="${INPUT_DESC:-Auto-deploy main@${SHORT_SHA} ($(date -u '+%Y-%m-%d %H:%M UTC'))}"
+          echo "Deploying version to Deployment ID: $DEPLOY_ID"
+          clasp deploy --deploymentId "$DEPLOY_ID" --description "$DESC"
+
+      - name: Cleanup clasp credentials
+        if: always()
+        run: rm -f "$HOME/.clasprc.json"
