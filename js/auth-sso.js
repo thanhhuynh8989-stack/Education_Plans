@@ -438,6 +438,22 @@ window.AuthModule = {
   },
 
   /**
+   * Phương án B: Khóa hẳn ô Hệ số môn/Hệ số đối với GV thường; chỉ TBM, TK, PK, ADMIN mới được chỉnh sửa.
+   */
+  canEditCourseFactor(userObj = this.currentUser) {
+    const u = this.normalizeUserRoles(userObj || {});
+    return Boolean(u.isAdmin || u.isManager);
+  },
+
+  /**
+   * Quyền cấu hình bảng Quy tắc hệ số đặc biệt theo sĩ số (DM_HE_SO_DAC_BIET) trên Web: Quản trị / Lãnh đạo Khoa.
+   */
+  canManageSpecialRules(userObj = this.currentUser) {
+    const u = this.normalizeUserRoles(userObj || {});
+    return Boolean(u.isAdmin || u.isManager);
+  },
+
+  /**
    * Trả về thông tin định danh người thao tác để ghi lịch sử chỉnh sửa vào cột AK (Log_Update) trên TKB.
    */
   getAuditUserMeta(fallbackMaGV = "") {
@@ -547,6 +563,8 @@ window.AuthModule = {
       window.CoursesModule.allClasses = [];
       window.CoursesModule.filteredClasses = [];
       window.CoursesModule.dmhpMasterData = [];
+      window.CoursesModule.specialRules = [];
+      window.CoursesModule.specialRulesLoaded = false;
       window.CoursesModule.expandedCards.clear();
     }
     if (window.DetailsModule) {
@@ -556,6 +574,9 @@ window.AuthModule = {
       window.DetailsModule.isMasterLocked = false;
       window.DetailsModule.isIndividualLocked = false;
       window.DetailsModule.catalogList = [];
+      window.DetailsModule.specialRules = [];
+      window.DetailsModule.specialRulesMap = {};
+      window.DetailsModule.specialRulesLoaded = false;
     }
 
     const pEl = document.getElementById("loginPass");

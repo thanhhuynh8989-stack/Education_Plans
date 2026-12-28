@@ -10,6 +10,11 @@ window.CoursesModule = {
   dmhpMasterData: [],
   dmhpAvailableClassTypes: ["LEC", "LAB", "DIS", "WOR", "PRJ", "INT", "STD"],
   expandedCards: new Set(),
+  activeDmhpSubtab: "dmhp-catalog",
+  specialRules: [],
+  specialRulesLoaded: false,
+  specialRulesDirty: false,
+  _isSavingSpecialRules: false,
   _eventsBound: false,
   _isSavingDmhp: false,
 
@@ -23,6 +28,7 @@ window.CoursesModule = {
     }, 160);
 
     const debouncedFilterDmhp = window.AppUtils.debounce(() => this.filterDmhp(), 160);
+    const debouncedFilterSpecial = window.AppUtils.debounce(() => this.filterSpecialRules(), 160);
 
     document.getElementById("classSearchInput")?.addEventListener("input", debouncedFilterClasses);
     document.getElementById("classHocKyFilter")?.addEventListener("change", () => {
@@ -37,6 +43,10 @@ window.CoursesModule = {
     document.getElementById("dmhpSearchInput")?.addEventListener("input", debouncedFilterDmhp);
     document.getElementById("dmhpBoMonFilter")?.addEventListener("change", () => this.filterDmhp());
     document.getElementById("dmhpDirtyOnly")?.addEventListener("change", () => this.filterDmhp());
+
+    document.getElementById("specialRuleSearchInput")?.addEventListener("input", debouncedFilterSpecial);
+    document.getElementById("specialRuleKhoaFilter")?.addEventListener("change", () => this.filterSpecialRules());
+    document.getElementById("specialRuleStatusFilter")?.addEventListener("change", () => this.filterSpecialRules());
 
     // Event delegation cho bảng phân công lớp HP
     const tbody = document.getElementById("classesTableBody");
@@ -544,6 +554,419 @@ window.CoursesModule = {
       this._isSavingDmhp = false;
       if (btn) btn.disabled = false;
       this.updateDmhpSaveButton();
+    }
+  },
+
+  // --------------------------------------------------------------------------
+  // TAB 3B: QUY TẮC HỆ SỐ ĐẶC BIỆT THEO SĨ SỐ SV (DM_HE_SO_DAC_BIET)
+  // --------------------------------------------------------------------------
+  switchDmhpSubtab(subtabId) {
+    this.activeDmhpSubtab = subtabId === "dmhp-special" ? "dmhp-special" : "dmhp-catalog";
+    document.querySelectorAll("#tab-dmhp .subtab-btn").forEach(btn => {
+      const active = btn.dataset.subtab === this.activeDmhpSubtab;
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-selected", active ? "true" : "false");
+    });
+
+    const catPanel = document.getElementById("subpanel-dmhp-catalog");
+    const specPanel = document.getElementById("subpanel-dmhp-special");
+    if (catPanel) catPanel.hidden = this.activeDmhpSubtab !== "dmhp-catalog";
+    if (specPanel) specPanel.hidden = this.activeDmhpSubtab !== "dmhp-special";
+
+    if (this.activeDmhpSubtab === "dmhp-special" && !this.specialRulesLoaded) {
+      this.loadSpecialRules();
+    }
+  },
+
+  syncSpecialRulesToApp(rulesList) {
+    if (window.DetailsModule && typeof window.DetailsModule.setSpecialRules === "function") {
+      window.DetailsModule.setSpecialRules(rulesList);
+    }
+  },
+
+  async loadSpecialRules(force = false) {
+    this.init();
+    if (this.specialRulesLoaded && !force) {
+      this.filterSpecialRules();
+      return;
+    }
+
+    const tbody = document.getElementById("specialRulesTableBody");
+    const badge = document.getElementById("specialRulesCountBadge");
+    if (badge) badge.textContent = "Đang tải...";
+    if (tbody) {
+      tbody.innerHTML = '<tr><td colspan="8" class="table-empty-cell">⏳ Đang tải danh sách quy tắc hệ số đặc biệt (DM_HE_SO_DAC_BIET)...</td></tr>';
+    }
+
+    const res = await window.GasApi.call("getSpecialCourseRules", {});
+    if (!res || !res.success) {
+      const msg = window.AppUtils.escapeHtml(res ? res.message : "Chưa kết nối được API getSpecialCourseRules!");
+      if (badge) badge.textContent = "⚠️ Chưa nạp";
+      if (tbody) {
+        tbody.innerHTML = `<tr><td colspan="8" class="table-empty-cell" style="color:var(--warn);">⚠️ ${msg}</td></tr>`;
+      }
+      return;
+    }
+
+    const rawList = Array.isArray(res.rules) ? res.rules : (Array.isArray(res.data) ? res.data : []);
+    this.specialRules = rawList.map(r => ({
+      ...window.AppUtils.normalizeSpecialRule(r),
+      _dirty: false
+    }));
+    this.specialRulesLoaded = true;
+    this.specialRulesDirty = false;
+    this.syncSpecialRulesToApp(this.specialRules);
+    this.populateSpecialRuleKhoaFilter();
+    this.updateSpecialRulesSaveButton();
+    this.filterSpecialRules();
+  },
+
+  populateSpecialRuleKhoaFilter() {
+    const sel = document.getElementById("specialRuleKhoaFilter");
+    const dl = document.getElementById("sr_khoaDatalist");
+    const khoaSet = new Set(["KHOA XÂY DỰNG"]);
+    this.specialRules.forEach(r => {
+      if (r.khoa) khoaSet.add(r.khoa);
+    });
+    const userKhoa = String((window.AuthModule && window.AuthModule.currentUser && (window.AuthModule.currentUser.khoa || window.AuthModule.currentUser.donVi)) || "").trim();
+    if (userKhoa) khoaSet.add(userKhoa);
+
+    const sorted = Array.from(khoaSet).sort((a, b) => a.localeCompare(b, "vi"));
+    const esc = window.AppUtils.escapeHtml;
+
+    if (sel) {
+      const prev = sel.value;
+      sel.innerHTML = '<option value="">-- Tất cả Khoa --</option>' +
+        sorted.map(k => `<option value="${esc(k)}">${esc(k)}</option>`).join("");
+      if (prev && khoaSet.has(prev)) sel.value = prev;
+    }
+    if (dl) {
+      dl.innerHTML = sorted.map(k => `<option value="${esc(k)}"></option>`).join("");
+    }
+  },
+
+  updateSpecialRulesSaveButton() {
+    const btn = document.getElementById("btnSaveSpecialRules");
+    if (!btn || this._isSavingSpecialRules) return;
+    btn.textContent = this.specialRulesDirty
+      ? `💾 Lưu Quy tắc Đặc biệt (Có thay đổi)`
+      : "💾 Lưu Quy tắc Đặc biệt";
+    btn.classList.toggle("btn-success", this.specialRulesDirty);
+    btn.classList.toggle("btn-primary", !this.specialRulesDirty);
+  },
+
+  filterSpecialRules() {
+    const norm = window.AppUtils.normalizeVietnamese;
+    const q = norm(document.getElementById("specialRuleSearchInput")?.value || "");
+    const khoa = document.getElementById("specialRuleKhoaFilter")?.value || "";
+    const status = document.getElementById("specialRuleStatusFilter")?.value || "";
+
+    const indexed = this.specialRules
+      .map((rule, idx) => ({ rule, idx }))
+      .filter(({ rule }) => {
+        if (khoa && rule.khoa !== khoa) return false;
+        if (status === "active" && !rule.hieuLuc) return false;
+        if (status === "inactive" && rule.hieuLuc) return false;
+        if (!q) return true;
+        const hay = norm(`${rule.khoa} ${rule.maGhep} ${rule.maChu} ${rule.maSo} ${rule.tenHP} ${rule.loaiLop} ${rule.ghiChu}`);
+        return hay.includes(q);
+      });
+
+    this.renderSpecialRulesTable(indexed);
+  },
+
+  renderSpecialRulesTable(indexedList) {
+    const tbody = document.getElementById("specialRulesTableBody");
+    const badge = document.getElementById("specialRulesCountBadge");
+    if (badge) {
+      const activeCount = this.specialRules.filter(r => r.hieuLuc).length;
+      badge.textContent = `${indexedList.length} / ${this.specialRules.length} quy tắc (${activeCount} đang bật)`;
+    }
+    if (!tbody) return;
+
+    if (indexedList.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="8" class="table-empty-cell">Chưa có quy tắc học phần đặc biệt nào khớp bộ lọc. Bấm <strong>➕ Thêm quy tắc HP</strong> để cấu hình.</td></tr>';
+      return;
+    }
+
+    const esc = window.AppUtils.escapeHtml;
+    const canManage = window.AuthModule && typeof window.AuthModule.canManageSpecialRules === "function"
+      ? window.AuthModule.canManageSpecialRules()
+      : true;
+
+    tbody.innerHTML = indexedList.map(({ rule, idx }) => {
+      const opSymbol = rule.dieuKienVuot === ">" ? "&gt;" : "≥";
+      const thresholdText = rule.nguongSV > 0 ? `${opSymbol} ${rule.nguongSV} SV` : "Luôn theo SV";
+      const defaultQc = window.AppUtils.roundNumber((rule.vuotSoGio || 30) * (rule.vuotHeSo || 0.8), 2);
+      const defaultDesc = rule.nguongSV > 0
+        ? `${esc(rule.vuotDVT)} • ${rule.vuotSoGio > 0 ? rule.vuotSoGio : "Cột T"} × <strong>${rule.vuotHeSo}</strong>${rule.vuotSoGio > 0 ? ` (= ${defaultQc.toFixed(2)} QC)` : ""}`
+        : '<span style="color:var(--text-muted);">Không áp dụng</span>';
+      const belowDesc = `${esc(rule.thapDVT)} • Số SV × <strong>${rule.thapHeSoSV}</strong>`;
+
+      return `
+        <tr class="${rule.hieuLuc ? "" : "row-rule-inactive"} ${rule._dirty ? "row-rule-dirty" : ""}">
+          <td data-label="Khoa"><span class="rule-khoa-pill">${esc(rule.khoa || "Chung")}</span></td>
+          <td data-label="Học phần">
+            <strong>${esc(rule.maGhep)}</strong>
+            ${rule._dirty ? '<span class="dmhp-dirty-pill" style="margin-left:4px;">●</span>' : ""}
+            <div class="rule-course-name">${esc(rule.tenHP || "—")}</div>
+            ${rule.ghiChu ? `<div class="rule-note-sub">📝 ${esc(rule.ghiChu)}</div>` : ""}
+          </td>
+          <td data-label="Loại"><span class="sem-badge sem-hk2">${esc(rule.loaiLop)}</span></td>
+          <td data-label="Giới hạn SV"><strong class="rule-threshold-chip">${thresholdText}</strong></td>
+          <td data-label="Khi đạt ngưỡng">${defaultDesc}</td>
+          <td data-label="Khi thấp hơn">${belowDesc}</td>
+          <td data-label="Trạng thái">
+            <button type="button" class="btn-sm ${rule.hieuLuc ? "btn-success" : "btn-secondary"}"
+                    ${canManage ? "" : "disabled"}
+                    onclick="window.CoursesModule.toggleSpecialRuleActive(${idx})">
+              ${rule.hieuLuc ? "✅ Đang bật" : "⏸️ Tạm tắt"}
+            </button>
+          </td>
+          <td data-label="Thao tác">
+            <div class="rule-row-actions">
+              <button type="button" class="btn-info btn-sm" ${canManage ? "" : "disabled"} onclick="window.CoursesModule.openSpecialRuleForm(${idx})">✏️ Sửa</button>
+              <button type="button" class="btn-danger-soft btn-sm" ${canManage ? "" : "disabled"} onclick="window.CoursesModule.deleteSpecialRule(${idx})">🗑️</button>
+            </div>
+          </td>
+        </tr>
+      `;
+    }).join("");
+  },
+
+  normalizeRuleInputEl(el, isInt = false) {
+    if (!el || !window.AppUtils) return;
+    const raw = String(el.value || "").trim();
+    if (raw === "") return;
+    const num = window.AppUtils.parseDecimalInput(raw, NaN);
+    if (!Number.isFinite(num) || num < 0) return;
+    el.value = isInt ? String(Math.round(num)) : window.AppUtils.formatDecimalInput(num, raw, 4);
+    this.onSpecialRuleFormChange();
+  },
+
+  openSpecialRuleForm(editIndex = -1) {
+    const box = document.getElementById("specialRuleEditorBox");
+    const titleEl = document.getElementById("specialRuleEditorTitle");
+    if (!box) return;
+
+    const isEdit = editIndex >= 0 && this.specialRules[editIndex];
+    const rule = isEdit
+      ? this.specialRules[editIndex]
+      : window.AppUtils.normalizeSpecialRule({
+          khoa: document.getElementById("specialRuleKhoaFilter")?.value || "KHOA XÂY DỰNG",
+          loaiLop: "PRJ",
+          nguongSV: 19,
+          dieuKienVuot: ">=",
+          vuotDVT: "Giờ",
+          vuotSoGio: 30,
+          vuotHeSo: 0.8,
+          thapDVT: "SV",
+          thapHeSoSV: 1.28,
+          hieuLuc: true
+        });
+
+    document.getElementById("sr_editIndex").value = String(isEdit ? editIndex : -1);
+    document.getElementById("sr_khoa").value = rule.khoa || "";
+    document.getElementById("sr_maChu").value = rule.maChu || "";
+    document.getElementById("sr_maSo").value = rule.maSo || "";
+    document.getElementById("sr_loaiLop").value = rule.loaiLop || "PRJ";
+    document.getElementById("sr_tenHP").value = rule.tenHP || "";
+    document.getElementById("sr_nguongSV").value = String(rule.nguongSV ?? 19);
+    document.getElementById("sr_dieuKienVuot").value = rule.dieuKienVuot === ">" ? ">" : ">=";
+    document.getElementById("sr_vuotSoGio").value = rule.vuotSoGio > 0 ? String(rule.vuotSoGio) : "";
+    document.getElementById("sr_vuotHeSo").value = String(rule.vuotHeSo ?? 0.8);
+    document.getElementById("sr_vuotDVT").value = rule.vuotDVT || "Giờ";
+    document.getElementById("sr_thapDVT").value = rule.thapDVT || "SV";
+    document.getElementById("sr_thapHeSoSV").value = String(rule.thapHeSoSV ?? 1.28);
+    document.getElementById("sr_hieuLuc").value = rule.hieuLuc ? "true" : "false";
+    document.getElementById("sr_ghiChu").value = rule.ghiChu || "";
+
+    if (titleEl) {
+      titleEl.textContent = isEdit
+        ? `✏️ Chỉnh sửa quy tắc đặc biệt: ${rule.maGhep} (${rule.loaiLop})`
+        : "➕ Thêm học phần vào danh sách quy tắc đặc biệt";
+    }
+
+    box.hidden = false;
+    this.onSpecialRuleFormChange();
+    box.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  },
+
+  closeSpecialRuleForm() {
+    const box = document.getElementById("specialRuleEditorBox");
+    if (box) box.hidden = true;
+  },
+
+  _readSpecialRuleFormCandidate() {
+    return window.AppUtils.normalizeSpecialRule({
+      khoa: document.getElementById("sr_khoa")?.value || "",
+      maChu: document.getElementById("sr_maChu")?.value || "",
+      maSo: document.getElementById("sr_maSo")?.value || "",
+      loaiLop: document.getElementById("sr_loaiLop")?.value || "PRJ",
+      tenHP: document.getElementById("sr_tenHP")?.value || "",
+      nguongSV: document.getElementById("sr_nguongSV")?.value ?? 0,
+      dieuKienVuot: document.getElementById("sr_dieuKienVuot")?.value || ">=",
+      vuotSoGio: document.getElementById("sr_vuotSoGio")?.value ?? 0,
+      vuotHeSo: document.getElementById("sr_vuotHeSo")?.value ?? 0.8,
+      vuotDVT: document.getElementById("sr_vuotDVT")?.value || "Giờ",
+      thapDVT: document.getElementById("sr_thapDVT")?.value || "SV",
+      thapHeSoSV: document.getElementById("sr_thapHeSoSV")?.value ?? 1,
+      hieuLuc: document.getElementById("sr_hieuLuc")?.value !== "false",
+      ghiChu: document.getElementById("sr_ghiChu")?.value || ""
+    });
+  },
+
+  onSpecialRuleFormChange() {
+    // Gợi ý tự động Tên học phần từ DM_HOC_PHAN nếu người dùng đang để trống
+    const tenEl = document.getElementById("sr_tenHP");
+    const candidate = this._readSpecialRuleFormCandidate();
+    if (tenEl && !tenEl.value.trim() && candidate.maGhep && this.dmhpMasterData.length > 0) {
+      const hit = this.dmhpMasterData.find(c => window.AppUtils.normalizeCourseCode(c.maHP) === candidate.maGhep);
+      if (hit && hit.tenHP) tenEl.value = hit.tenHP;
+    }
+
+    const simBox = document.getElementById("specialRuleSimPreview");
+    if (!simBox) return;
+    const esc = window.AppUtils.escapeHtml;
+    const thr = candidate.nguongSV;
+    if (thr <= 0) {
+      const res10 = window.AppUtils.evaluateSpecialCourseRule({ ...candidate, hieuLuc: true }, 10, candidate.vuotSoGio || 30);
+      simBox.innerHTML = `<strong>🧪 Mô phỏng kiểm thử:</strong> Ngưỡng SV = 0 (luôn tính theo SV) → VD 10 SV: <strong>${res10.soLuong} × ${res10.heSo} = ${res10.quyChuan.toFixed(2)} giờ QC</strong> (${esc(res10.donViTinh)}).`;
+      return;
+    }
+
+    const belowSv = Math.max(1, thr - 1);
+    const exactSv = thr;
+    const aboveSv = thr + 10;
+    const rBelow = window.AppUtils.evaluateSpecialCourseRule({ ...candidate, hieuLuc: true }, belowSv, candidate.vuotSoGio || 30);
+    const rExact = window.AppUtils.evaluateSpecialCourseRule({ ...candidate, hieuLuc: true }, exactSv, candidate.vuotSoGio || 30);
+    const rAbove = window.AppUtils.evaluateSpecialCourseRule({ ...candidate, hieuLuc: true }, aboveSv, candidate.vuotSoGio || 30);
+
+    simBox.innerHTML = `
+      <div><strong>🧪 Mô phỏng ranh giới cho ${esc(candidate.maGhep || "HP")} (${esc(candidate.loaiLop)}) — Vùng 2:</strong></div>
+      <div class="sim-cases-row">
+        <span class="sim-pill is-sv"><strong>${belowSv} SV</strong> (&lt; ${thr}): ${esc(rBelow.donViTinh)} • ${rBelow.soLuong} × ${rBelow.heSo} = <strong>${rBelow.quyChuan.toFixed(2)} QC</strong></span>
+        <span class="sim-pill ${rExact.isAtOrAbove ? "is-default" : "is-sv"}"><strong>${exactSv} SV</strong> (= ${thr}): ${esc(rExact.donViTinh)} • ${rExact.soLuong} × ${rExact.heSo} = <strong>${rExact.quyChuan.toFixed(2)} QC</strong></span>
+        <span class="sim-pill is-default"><strong>${aboveSv} SV</strong> (&gt; ${thr}): ${esc(rAbove.donViTinh)} • ${rAbove.soLuong} × ${rAbove.heSo} = <strong>${rAbove.quyChuan.toFixed(2)} QC</strong></span>
+      </div>
+    `;
+  },
+
+  applySpecialRuleForm() {
+    const editIdx = Number(document.getElementById("sr_editIndex")?.value ?? -1);
+    const candidate = this._readSpecialRuleFormCandidate();
+
+    if (!candidate.khoa) {
+      window.AppUtils.toast("Vui lòng nhập tên Khoa quản lý (VD: KHOA XÂY DỰNG)!", "warning");
+      return;
+    }
+    if (!candidate.maChu || !candidate.maSo) {
+      window.AppUtils.toast("Vui lòng nhập đầy đủ Mã chữ và Mã số học phần!", "warning");
+      return;
+    }
+    if (!candidate.thapHeSoSV || candidate.thapHeSoSV <= 0) {
+      window.AppUtils.toast("Hệ số theo SV phải lớn hơn 0!", "warning");
+      return;
+    }
+    if (candidate.nguongSV > 0 && (!candidate.vuotHeSo || candidate.vuotHeSo <= 0)) {
+      window.AppUtils.toast("Hệ số mặc định khi đạt ngưỡng phải lớn hơn 0!", "warning");
+      return;
+    }
+
+    const newKey = window.AppUtils.makeSpecialRuleKey(candidate.maGhep, candidate.loaiLop);
+    const dupIdx = this.specialRules.findIndex((r, i) =>
+      i !== editIdx && window.AppUtils.makeSpecialRuleKey(r.maGhep, r.loaiLop) === newKey
+    );
+    if (dupIdx !== -1) {
+      window.AppUtils.toast(`Học phần ${candidate.maGhep} (${candidate.loaiLop}) đã có trong danh sách quy tắc đặc biệt!`, "warning", 4500);
+      return;
+    }
+
+    if (editIdx >= 0 && this.specialRules[editIdx]) {
+      this.specialRules[editIdx] = { ...candidate, _dirty: true };
+    } else {
+      this.specialRules.unshift({ ...candidate, _dirty: true });
+    }
+
+    this.specialRulesDirty = true;
+    this.syncSpecialRulesToApp(this.specialRules);
+    this.populateSpecialRuleKhoaFilter();
+    this.updateSpecialRulesSaveButton();
+    this.filterSpecialRules();
+    this.closeSpecialRuleForm();
+    window.AppUtils.toast(`Đã cập nhật ${candidate.maGhep} (${candidate.loaiLop}) vào danh sách tạm — bấm "Lưu Quy tắc Đặc biệt" để ghi xuống MASTER!`, "success", 4500);
+  },
+
+  toggleSpecialRuleActive(idx) {
+    const rule = this.specialRules[idx];
+    if (!rule) return;
+    rule.hieuLuc = !rule.hieuLuc;
+    rule._dirty = true;
+    this.specialRulesDirty = true;
+    this.syncSpecialRulesToApp(this.specialRules);
+    this.updateSpecialRulesSaveButton();
+    this.filterSpecialRules();
+  },
+
+  deleteSpecialRule(idx) {
+    const rule = this.specialRules[idx];
+    if (!rule) return;
+    if (!confirm(`Xác nhận xóa quy tắc đặc biệt cho ${rule.maGhep} (${rule.loaiLop})?`)) return;
+    this.specialRules.splice(idx, 1);
+    this.specialRulesDirty = true;
+    this.syncSpecialRulesToApp(this.specialRules);
+    this.updateSpecialRulesSaveButton();
+    this.filterSpecialRules();
+    window.AppUtils.toast(`Đã xóa ${rule.maGhep} (${rule.loaiLop}) khỏi danh sách tạm — bấm "Lưu Quy tắc Đặc biệt" để lưu.`, "info");
+  },
+
+  async saveSpecialRules() {
+    if (this._isSavingSpecialRules) return;
+    if (window.AuthModule && typeof window.AuthModule.canManageSpecialRules === "function" && !window.AuthModule.canManageSpecialRules()) {
+      window.AppUtils.toast("Chỉ Quản trị / Lãnh đạo Khoa (ADMIN, TK, PK, TBM) mới được lưu quy tắc đặc biệt!", "error", 5000);
+      return;
+    }
+    if (!confirm(`Xác nhận lưu toàn bộ ${this.specialRules.length} quy tắc hệ số đặc biệt xuống sheet MASTER!DM_HE_SO_DAC_BIET?`)) return;
+
+    const btn = document.getElementById("btnSaveSpecialRules");
+    this._isSavingSpecialRules = true;
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = "⏳ Đang lưu quy tắc...";
+    }
+
+    try {
+      const auditMeta = (window.AuthModule && typeof window.AuthModule.getAuditUserMeta === "function")
+        ? window.AuthModule.getAuditUserMeta()
+        : {};
+      const cleanRules = this.specialRules.map(r => {
+        const norm = window.AppUtils.normalizeSpecialRule(r);
+        return norm;
+      });
+
+      const res = await window.GasApi.call("saveSpecialCourseRules", {
+        rules: cleanRules,
+        ...auditMeta
+      });
+
+      if (!res || !res.success) {
+        window.AppUtils.toast((res && res.message) || "Lưu quy tắc đặc biệt thất bại!", "error", 6000);
+        return;
+      }
+
+      this.specialRules = (Array.isArray(res.rules) ? res.rules : cleanRules).map(r => ({
+        ...window.AppUtils.normalizeSpecialRule(r),
+        _dirty: false
+      }));
+      this.specialRulesDirty = false;
+      this.syncSpecialRulesToApp(this.specialRules);
+      this.populateSpecialRuleKhoaFilter();
+      this.filterSpecialRules();
+      window.AppUtils.toast(res.message || `Đã lưu thành công ${this.specialRules.length} quy tắc đặc biệt!`, "success", 5000);
+    } finally {
+      this._isSavingSpecialRules = false;
+      if (btn) btn.disabled = false;
+      this.updateSpecialRulesSaveButton();
     }
   }
 };

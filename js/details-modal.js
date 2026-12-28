@@ -34,6 +34,10 @@ window.DetailsModule = {
   fileUrl: "",
   catalogList: [],
   isLoadingCatalog: false,
+  specialRules: [],
+  specialRulesMap: {},
+  specialRulesLoaded: false,
+  isLoadingSpecialRules: false,
   _modalBound: false,
 
   V2_UNITS: ["SV", "Giờ", "Ngày", "Buổi", "Bài"],
@@ -159,6 +163,79 @@ window.DetailsModule = {
       this.isLoadingCatalog = false;
     }
     return this.catalogList;
+  },
+
+  setSpecialRules(rulesList = []) {
+    if (!window.AppUtils) return;
+    const normList = (Array.isArray(rulesList) ? rulesList : []).map(r => window.AppUtils.normalizeSpecialRule(r));
+    this.specialRules = normList;
+    this.specialRulesMap = window.AppUtils.buildSpecialRulesMap(normList);
+    this.specialRulesLoaded = true;
+  },
+
+  async ensureSpecialRulesLoaded(force = false) {
+    if (this.specialRulesLoaded && !force) return this.specialRules;
+    if (this.isLoadingSpecialRules) return this.specialRules;
+    if (!force && window.CoursesModule && window.CoursesModule.specialRulesLoaded && Array.isArray(window.CoursesModule.specialRules)) {
+      this.setSpecialRules(window.CoursesModule.specialRules);
+      return this.specialRules;
+    }
+
+    this.isLoadingSpecialRules = true;
+    try {
+      const res = await window.GasApi.call("getSpecialCourseRules", {});
+      if (res && res.success) {
+        const rawList = Array.isArray(res.rules) ? res.rules : (Array.isArray(res.data) ? res.data : []);
+        this.setSpecialRules(rawList);
+      }
+    } catch (e) {
+      console.warn("⚠️ Chưa nạp được quy tắc hệ số đặc biệt:", e);
+    } finally {
+      this.isLoadingSpecialRules = false;
+    }
+    return this.specialRules;
+  },
+
+  findSpecialRule(item) {
+    if (!item || !window.AppUtils) return null;
+    const key = window.AppUtils.makeSpecialRuleKey(item.maChu, item.maSo, item.loaiLop);
+    return key ? (this.specialRulesMap[key] || null) : null;
+  },
+
+  canEditCourseFactor() {
+    if (window.AuthModule && typeof window.AuthModule.canEditCourseFactor === "function") {
+      return window.AuthModule.canEditCourseFactor();
+    }
+    const u = (window.AuthModule && window.AuthModule.currentUser) || {};
+    return Boolean(u.isAdmin || u.isManager);
+  },
+
+  reapplySpecialRuleToV2(origIdx) {
+    if (this.isLocked || this.currentZone !== "v2") return;
+    const row = (this.zonesData.v2 || [])[origIdx];
+    if (!row) return;
+    const rule = this.findSpecialRule(row);
+    if (!rule) return;
+
+    const svVal = Math.max(0, Math.round(this.parseNum(row.soSVThucTe ?? (row.donViTinh === "SV" ? row.soLuong : row.soSV), 0)));
+    const evalRes = window.AppUtils.evaluateSpecialCourseRule(rule, svVal, row.soGioDinhMuc || rule.vuotSoGio);
+    if (!evalRes) return;
+
+    row.factorOverrideApproved = false;
+    row.soSVThucTe = svVal;
+    row.donViTinh = evalRes.donViTinh;
+    row.soLuong = evalRes.soLuong;
+    row.soLuongHD = evalRes.soLuong;
+    row.soSV = evalRes.donViTinh === "SV" ? evalRes.soLuong : svVal;
+    row.soGio = evalRes.donViTinh === "Giờ" ? evalRes.soLuong : 0;
+    row.heSo = evalRes.heSo;
+    row.heSoLop = evalRes.heSo;
+    row.quyChuan = evalRes.quyChuan;
+    row._edited = true;
+
+    this.enableSaveBtn();
+    this.renderCurrentZone();
+    window.AppUtils.toast(`📐 Đã áp lại quy tắc ${rule.khoa || "Khoa"} cho ${rule.maGhep}: ${evalRes.donViTinh} (${evalRes.soLuong} × ${evalRes.heSo} = ${evalRes.quyChuan.toFixed(2)} giờ).`, "info", 4200);
   },
 
   // --------------------------------------------------------------------------
@@ -394,6 +471,7 @@ window.DetailsModule = {
         soSV, heSoLop, heSoMon, soGio,
         heSo: this.roundNum(heSoLop * heSoMon, 4),
         quyChuan,
+        factorOverrideApproved: Boolean(raw.factorOverrideApproved),
         _fallbackQc: useFallbackQc ? quyChuan : 0
       };
     }
@@ -405,6 +483,16 @@ window.DetailsModule = {
       let heSo = this.parseNum(raw.heSo ?? raw.heSoTrungBinh ?? raw.heSoLop, 1);
       if (heSo <= 0) heSo = 1;
 
+      const rawSvThucTe = raw.soSVThucTe !== undefined && raw.soSVThucTe !== null && raw.soSVThucTe !== ""
+        ? Math.round(this.parseNum(raw.soSVThucTe, 0))
+        : (donViTinh === "SV"
+            ? Math.round(soLuong)
+            : (raw.soSV !== undefined && raw.soSV !== null && raw.soSV !== "" ? Math.round(this.parseNum(raw.soSV, 0)) : 0));
+      const soGioDinhMuc = this.parseNum(
+        raw.soGioDinhMuc ?? raw.soGioYeuCau ?? (donViTinh === "Giờ" ? soLuong : 0),
+        0
+      );
+
       const calcQc = this.roundNum(soLuong * heSo, 2);
       const rawQc = this.parseNum(raw.quyChuan, 0);
       const useFallbackQc = !raw._edited && soLuong === 0 && rawQc > 0;
@@ -414,8 +502,13 @@ window.DetailsModule = {
         ...raw,
         maChu, maSo, tenMon, khoiLop, loaiLop, hocKy,
         soTinChi, soTC: soTinChi,
-        donViTinh, soLuong, soLuongHD: soLuong, soSV: soLuong, soGio: soLuong,
+        donViTinh, soLuong, soLuongHD: soLuong,
+        soSV: rawSvThucTe > 0 ? rawSvThucTe : soLuong,
+        soSVThucTe: rawSvThucTe,
+        soGioDinhMuc,
+        soGio: donViTinh === "Giờ" ? soLuong : soGioDinhMuc,
         heSo, heSoLop: heSo, heSoMon: 1, quyChuan,
+        factorOverrideApproved: Boolean(raw.factorOverrideApproved),
         _fallbackQc: useFallbackQc ? quyChuan : 0
       };
     }
@@ -628,11 +721,11 @@ window.DetailsModule = {
     if (bodyEl) bodyEl.innerHTML = `<div class="loading-placeholder">⏳ Đang tải dữ liệu bảng kê...</div>`;
 
     try {
-      // Tải song song dữ liệu bảng kê + trạng thái Master Lock + trạng thái Khóa cá nhân mới nhất
-      // (Khắc phục trường hợp backend getTeacherDetails trả isLocked=false dù getAccessibleTeachers hoặc CONFIG!B24 đang khóa)
+      // Tải song song dữ liệu bảng kê + trạng thái khóa mới nhất + quy tắc hệ số đặc biệt theo sĩ số
       const [rawRes, liveLock] = await Promise.all([
         window.GasApi.call("getTeacherDetails", { maGV }),
-        this.fetchLiveLockStatus(maGV)
+        this.fetchLiveLockStatus(maGV),
+        this.ensureSpecialRulesLoaded()
       ]);
 
       if (liveLock && liveLock.teacherInfo) {
@@ -917,6 +1010,11 @@ window.DetailsModule = {
 
     const uniqueMaChu = [...new Set(this.catalogList.map(r => r.maChu).filter(Boolean))].sort();
     const maChuDatalist = `<datalist id="newZ_maChuList">${uniqueMaChu.map(m => `<option value="${this.escapeHtml(m)}"></option>`).join("")}</datalist>`;
+    const canEditFactor = this.canEditCourseFactor();
+    const factorLockAttrs = canEditFactor
+      ? ""
+      : 'readonly disabled tabindex="-1" title="Chỉ TBM/TK/PK/ADMIN được điều chỉnh hệ số môn"';
+    const factorInputClass = canEditFactor ? "field-input" : "field-input field-formula";
 
     let zoneSpecificInputs = "";
     if (zoneKey === "v1") {
@@ -931,8 +1029,8 @@ window.DetailsModule = {
             <input type="text" id="newZ_heSoLop" value="1.00" readonly disabled tabindex="-1" class="field-input field-formula" title="Tự động tính theo công thức HLOOKUP(Số SV, hs!$A$1:$I$2, 2, 1)" />
           </div>
           <div>
-            <label class="field-label" for="newZ_heSoMon">Hệ số môn</label>
-            <input type="text" inputmode="decimal" autocomplete="off" id="newZ_heSoMon" value="1" placeholder="VD: 0.6 hoặc 0,6" class="field-input" onblur="window.DetailsModule.normalizeDecimalFieldEl(this, 0.1, 1, false)" />
+            <label class="field-label" for="newZ_heSoMon">${canEditFactor ? "Hệ số môn" : "Hệ số môn (chỉ QL sửa)"}</label>
+            <input type="text" inputmode="decimal" autocomplete="off" id="newZ_heSoMon" value="1" placeholder="VD: 0.6 hoặc 0,6" class="${factorInputClass}" ${factorLockAttrs} onblur="window.DetailsModule.normalizeDecimalFieldEl(this, 0.1, 1, false)" />
           </div>
           <div>
             <label class="field-label" for="newZ_soGio">Giờ giảng dạy</label>
@@ -943,20 +1041,25 @@ window.DetailsModule = {
     } else if (zoneKey === "v2") {
       const unitOptions = this.V2_UNITS.map(u => `<option value="${u}">${u}</option>`).join("");
       zoneSpecificInputs = `
-        <div class="field-grid-3 col-span-full">
+        <div class="field-grid-4 col-span-full">
+          <div>
+            <label class="field-label" for="newZ_soSVThucTe">Sĩ số lớp (SV)</label>
+            <input type="text" inputmode="numeric" autocomplete="off" id="newZ_soSVThucTe" value="0" class="field-input" oninput="window.DetailsModule.onNewZoneV2Input()" onblur="window.DetailsModule.normalizeDecimalFieldEl(this, 0, 0, true)" />
+          </div>
           <div>
             <label class="field-label" for="newZ_donViTinh">Đơn vị tính</label>
             <select id="newZ_donViTinh" class="field-input">${unitOptions}</select>
           </div>
           <div>
-            <label class="field-label" for="newZ_soLuong">Số lượng</label>
+            <label class="field-label" for="newZ_soLuong">Số lượng (SV/Giờ)</label>
             <input type="text" inputmode="decimal" autocomplete="off" id="newZ_soLuong" value="0" class="field-input" onblur="window.DetailsModule.normalizeDecimalFieldEl(this, 0, 0, false)" />
           </div>
           <div>
-            <label class="field-label" for="newZ_heSo">Hệ số trung bình</label>
-            <input type="text" inputmode="decimal" autocomplete="off" id="newZ_heSo" value="1" placeholder="VD: 0.8 hoặc 0,8" class="field-input" onblur="window.DetailsModule.normalizeDecimalFieldEl(this, 0.01, 1, false)" />
+            <label class="field-label" for="newZ_heSo">${canEditFactor ? "Hệ số trung bình" : "Hệ số (chỉ QL sửa)"}</label>
+            <input type="text" inputmode="decimal" autocomplete="off" id="newZ_heSo" value="1" placeholder="VD: 0.8 hoặc 0,8" class="${factorInputClass}" ${factorLockAttrs} onblur="window.DetailsModule.normalizeDecimalFieldEl(this, 0.01, 1, false)" />
           </div>
         </div>
+        <div id="newZ_specialRuleHint" class="col-span-full" hidden></div>
       `;
     } else if (zoneKey === "v3") {
       zoneSpecificInputs = `
@@ -1166,6 +1269,44 @@ window.DetailsModule = {
     if (uniqueKhoi.length === 1 && khoiLopEl) {
       khoiLopEl.value = uniqueKhoi[0];
       this.onNewZoneKhoiLopChange();
+    } else if (this.currentZone === "v2") {
+      this.onNewZoneV2Input();
+    }
+  },
+
+  onNewZoneV2Input(fallbackSoGio = 0) {
+    if (this.currentZone !== "v2") return;
+    const maChuVal = (document.getElementById("newZ_maChu")?.value || "").trim().toUpperCase();
+    const maSoVal = (document.getElementById("newZ_maSo")?.value || "").trim();
+    const loaiLopVal = (document.getElementById("newZ_loaiLop")?.value || "").trim().toUpperCase();
+    const svEl = document.getElementById("newZ_soSVThucTe");
+    const dvtEl = document.getElementById("newZ_donViTinh");
+    const slEl = document.getElementById("newZ_soLuong");
+    const hsEl = document.getElementById("newZ_heSo");
+    const hintEl = document.getElementById("newZ_specialRuleHint");
+    const svVal = Math.max(0, Math.round(this.parseNum(svEl?.value, 0)));
+
+    const rule = this.findSpecialRule({ maChu: maChuVal, maSo: maSoVal, loaiLop: loaiLopVal });
+    if (rule && window.AppUtils) {
+      const evalRes = window.AppUtils.evaluateSpecialCourseRule(rule, svVal, fallbackSoGio || rule.vuotSoGio);
+      if (evalRes) {
+        if (dvtEl) dvtEl.value = evalRes.donViTinh;
+        if (slEl) slEl.value = evalRes.soLuong;
+        if (hsEl) hsEl.value = evalRes.heSo;
+        if (hintEl) {
+          hintEl.hidden = false;
+          hintEl.innerHTML = `<span class="special-rule-badge ${evalRes.isAtOrAbove ? "mode-default" : "mode-student"}">📐 ${this.escapeHtml(evalRes.summaryLabel)}</span>`;
+        }
+        return;
+      }
+    }
+
+    if (hintEl) {
+      hintEl.hidden = true;
+      hintEl.innerHTML = "";
+    }
+    if (slEl && (!dvtEl || dvtEl.value === "SV")) {
+      slEl.value = svVal;
     }
   },
 
@@ -1202,8 +1343,11 @@ window.DetailsModule = {
       const soLuongEl = document.getElementById("newZ_soLuong");
       if (soLuongEl && hit.soSV > 0) soLuongEl.value = Number(hit.soSV);
       if (this.currentZone === "v2") {
+        const svThucTeEl = document.getElementById("newZ_soSVThucTe");
         const hsEl = document.getElementById("newZ_heSo");
+        if (svThucTeEl && hit.soSV > 0) svThucTeEl.value = Number(hit.soSV);
         if (hsEl && hit.heSoMon > 0) hsEl.value = Number(hit.heSoMon);
+        this.onNewZoneV2Input(hit.soGio || 0);
       }
     }
   },
@@ -1417,11 +1561,28 @@ window.DetailsModule = {
 
       let rowInputsHtml = "";
 
+      const canEditFactor = this.canEditCourseFactor();
+
       if (this.currentZone === "v1") {
         const svNum = this.parseNum(c.soSV, 0);
         const hslNum = svNum > 0 && window.AppUtils
           ? window.AppUtils.calcClassSizeFactor(svNum)
           : (this.parseNum(c.heSoLop, 1) || 1);
+        const hsMonVal = this.parseNum(c.heSoMon, 1);
+
+        const hsMonFieldHtml = canEditFactor
+          ? `
+            <div>
+              <label class="field-label">Hệ số môn${c.factorOverrideApproved ? " 🔐" : ""}</label>
+              <input type="text" inputmode="decimal" autocomplete="off" class="cls-field field-input" data-field="heSoMon" data-type="number" data-min="0.1" data-fallback="1" value="${hsMonVal}" ${disabledAttr} />
+            </div>
+          `
+          : `
+            <div>
+              <label class="field-label">Hệ số môn (chỉ QL sửa)</label>
+              <input type="text" class="field-input field-formula v1-hesomon-locked" value="${hsMonVal}" readonly disabled tabindex="-1" title="Hệ số môn do Danh mục Học phần quy định. Chỉ TBM/TK/PK/ADMIN mới được điều chỉnh." />
+            </div>
+          `;
 
         rowInputsHtml = `
           <div class="field-grid-4">
@@ -1433,10 +1594,7 @@ window.DetailsModule = {
               <label class="field-label">Hệ số lớp (công thức)</label>
               <input type="text" class="field-input field-formula v1-heso-lop-display" value="${hslNum.toFixed(2)}" readonly disabled tabindex="-1" title="Tự động tính theo công thức HLOOKUP(Số SV, hs!$A$1:$I$2, 2, 1) — không chỉnh sửa thủ công" />
             </div>
-            <div>
-              <label class="field-label">Hệ số môn</label>
-              <input type="text" inputmode="decimal" autocomplete="off" class="cls-field field-input" data-field="heSoMon" data-type="number" data-min="0.1" data-fallback="1" value="${this.parseNum(c.heSoMon, 1)}" ${disabledAttr} />
-            </div>
+            ${hsMonFieldHtml}
             <div>
               <label class="field-label">Giờ giảng dạy</label>
               <input type="text" inputmode="decimal" autocomplete="off" class="cls-field field-input" data-field="soGio" data-type="number" data-min="0" value="${this.parseNum(c.soGio, 0)}" ${disabledAttr} />
@@ -1447,6 +1605,52 @@ window.DetailsModule = {
         const dvtVal = this.normalizeV2Unit(c.donViTinh);
         const units = this.V2_UNITS.includes(dvtVal) ? this.V2_UNITS : [dvtVal, ...this.V2_UNITS];
         const unitOpts = units.map(u => `<option value="${this.escapeHtml(u)}" ${u === dvtVal ? "selected" : ""}>${this.escapeHtml(u)}</option>`).join("");
+        const specialRule = this.findSpecialRule(c);
+        const svThucTe = Math.max(0, Math.round(this.parseNum(c.soSVThucTe ?? (dvtVal === "SV" ? c.soLuong : c.soSV), 0)));
+        const evalRule = specialRule && window.AppUtils
+          ? window.AppUtils.evaluateSpecialCourseRule(specialRule, svThucTe, c.soGioDinhMuc || specialRule.vuotSoGio)
+          : null;
+
+        const lockDvtForRule = Boolean(specialRule && !canEditFactor);
+        const lockSoLuongForRule = Boolean(specialRule && !canEditFactor && evalRule && evalRule.isAtOrAbove);
+        const dvtDisabledAttr = (disabledAttr || lockDvtForRule) ? "disabled" : "";
+        const slDisabledAttr = (disabledAttr || lockSoLuongForRule) ? "disabled" : "";
+
+        const v2HeSoFieldHtml = canEditFactor
+          ? `
+            <div>
+              <label class="field-label">Hệ số trung bình${c.factorOverrideApproved ? " 🔐" : ""}</label>
+              <input type="text" inputmode="decimal" autocomplete="off" class="cls-field field-input v2-heso-input" data-field="heSo" data-type="number" data-min="0.01" data-fallback="1" value="${this.parseNum(c.heSo, 1)}" ${disabledAttr} />
+            </div>
+          `
+          : `
+            <div>
+              <label class="field-label">Hệ số (chỉ QL sửa)</label>
+              <input type="text" class="field-input field-formula v2-heso-locked v2-heso-input" value="${this.parseNum(c.heSo, 1)}" readonly disabled tabindex="-1" title="Hệ số do Danh mục Học phần / Quy tắc Khoa quy định. Chỉ TBM/TK/PK/ADMIN mới được điều chỉnh." />
+            </div>
+          `;
+
+        let specialBarHtml = "";
+        if (specialRule && evalRule) {
+          const badgeCls = c.factorOverrideApproved
+            ? "mode-override"
+            : (evalRule.isAtOrAbove ? "mode-default" : "mode-student");
+          const badgeText = c.factorOverrideApproved
+            ? `🔐 Quản lý đã chỉnh hệ số riêng (${this.parseNum(c.heSo, 1)}) — ưu tiên trên quy tắc ${specialRule.khoa || "Khoa"}`
+            : `📐 ${evalRule.summaryLabel}`;
+          const reapplyBtnHtml = (canEditFactor && c.factorOverrideApproved && !this.isLocked)
+            ? `<button type="button" class="btn-link-apply" onclick="window.DetailsModule.reapplySpecialRuleToV2(${origIdx})">↩️ Áp lại quy tắc Khoa</button>`
+            : "";
+
+          specialBarHtml = `
+            <div class="v2-special-sv-bar">
+              <label>Sĩ số thực tế (SV):</label>
+              <input type="text" inputmode="numeric" autocomplete="off" class="cls-field field-input v2-special-sv-input" data-field="soSVThucTe" data-type="number" data-int="1" data-min="0" value="${svThucTe}" ${disabledAttr} aria-label="Sĩ số sinh viên thực tế lớp đặc biệt" />
+              <span class="special-rule-badge v2-special-rule-badge ${badgeCls}">${this.escapeHtml(badgeText)}</span>
+              ${reapplyBtnHtml}
+            </div>
+          `;
+        }
 
         rowInputsHtml = `
           <div class="field-grid-4">
@@ -1456,17 +1660,15 @@ window.DetailsModule = {
             </div>
             <div>
               <label class="field-label">Đơn vị tính</label>
-              <select class="cls-field field-input" data-field="donViTinh" data-type="text" ${disabledAttr}>${unitOpts}</select>
+              <select class="cls-field field-input v2-dvt-select ${lockDvtForRule ? "field-formula" : ""}" data-field="donViTinh" data-type="text" ${dvtDisabledAttr}>${unitOpts}</select>
             </div>
             <div>
-              <label class="field-label">Số lượng</label>
-              <input type="text" inputmode="decimal" autocomplete="off" class="cls-field field-input" data-field="soLuong" data-type="number" data-min="0" value="${this.parseNum(c.soLuong, 0)}" ${disabledAttr} />
+              <label class="field-label">Số lượng (${this.escapeHtml(dvtVal)})</label>
+              <input type="text" inputmode="decimal" autocomplete="off" class="cls-field field-input v2-soluong-input ${lockSoLuongForRule ? "field-formula" : ""}" data-field="soLuong" data-type="number" data-min="0" value="${this.parseNum(c.soLuong, 0)}" ${slDisabledAttr} />
             </div>
-            <div>
-              <label class="field-label">Hệ số trung bình</label>
-              <input type="text" inputmode="decimal" autocomplete="off" class="cls-field field-input" data-field="heSo" data-type="number" data-min="0.01" data-fallback="1" value="${this.parseNum(c.heSo, 1)}" ${disabledAttr} />
-            </div>
+            ${v2HeSoFieldHtml}
           </div>
+          ${specialBarHtml}
         `;
       } else if (this.currentZone === "v3") {
         rowInputsHtml = `
@@ -1657,21 +1859,88 @@ window.DetailsModule = {
         const row = targetList[idx];
         if (!row) return;
 
+        const canEditFactor = this.canEditCourseFactor();
+        // Phương án B: Khóa tuyệt đối việc chỉnh sửa hệ số môn / hệ số V2 đối với GV thường
+        if (!canEditFactor && ((this.currentZone === "v1" && field === "heSoMon") || (this.currentZone === "v2" && field === "heSo"))) {
+          return;
+        }
+
         row._edited = true;
         row[field] = val;
 
-        if (this.currentZone === "v1" && field === "soSV") {
-          const newHsl = window.AppUtils ? window.AppUtils.calcClassSizeFactor(val) : 1;
-          row.heSoLop = newHsl;
-          const hslDisplay = card.querySelector(".v1-heso-lop-display");
-          if (hslDisplay) hslDisplay.value = newHsl.toFixed(2);
+        if (this.currentZone === "v1") {
+          if (field === "soSV") {
+            const newHsl = window.AppUtils ? window.AppUtils.calcClassSizeFactor(val) : 1;
+            row.heSoLop = newHsl;
+            const hslDisplay = card.querySelector(".v1-heso-lop-display");
+            if (hslDisplay) hslDisplay.value = newHsl.toFixed(2);
+          } else if (field === "heSoMon" && canEditFactor) {
+            row.factorOverrideApproved = true;
+          }
         } else if (this.currentZone === "v2") {
-          if (field === "soLuong") {
-            row.soLuongHD = val; row.soSV = val; row.soGio = val;
+          const specialRule = this.findSpecialRule(row);
+          const syncSpecialRuleOnCard = (svCount) => {
+            const svClean = Math.max(0, Math.round(this.parseNum(svCount, 0)));
+            row.soSVThucTe = svClean;
+            row.soSV = svClean;
+            if (!specialRule || !window.AppUtils || row.factorOverrideApproved) return;
+
+            const evalRes = window.AppUtils.evaluateSpecialCourseRule(specialRule, svClean, row.soGioDinhMuc || specialRule.vuotSoGio);
+            if (!evalRes) return;
+            row.donViTinh = evalRes.donViTinh;
+            row.soLuong = evalRes.soLuong;
+            row.soLuongHD = evalRes.soLuong;
+            row.soGio = evalRes.donViTinh === "Giờ" ? evalRes.soLuong : (row.soGioDinhMuc || specialRule.vuotSoGio);
+            row.heSo = evalRes.heSo;
+            row.heSoLop = evalRes.heSo;
+
+            const dvtSel = card.querySelector(".v2-dvt-select");
+            if (dvtSel) dvtSel.value = evalRes.donViTinh;
+            const slInput = card.querySelector(".v2-soluong-input");
+            if (slInput) {
+              if (slInput !== targetEl) slInput.value = evalRes.soLuong;
+              const shouldLockSl = !canEditFactor && evalRes.isAtOrAbove;
+              slInput.disabled = this.isLocked || shouldLockSl;
+              slInput.classList.toggle("field-formula", shouldLockSl);
+              const slLabel = slInput.closest("div")?.querySelector(".field-label");
+              if (slLabel) slLabel.textContent = `Số lượng (${evalRes.donViTinh})`;
+            }
+            const hsInput = card.querySelector(".v2-heso-input");
+            if (hsInput) hsInput.value = evalRes.heSo;
+            const svBarInput = card.querySelector(".v2-special-sv-input");
+            if (svBarInput && svBarInput !== targetEl) svBarInput.value = svClean;
+
+            const badgeEl = card.querySelector(".v2-special-rule-badge");
+            if (badgeEl) {
+              badgeEl.classList.remove("mode-default", "mode-student", "mode-override");
+              badgeEl.classList.add(evalRes.isAtOrAbove ? "mode-default" : "mode-student");
+              badgeEl.textContent = `📐 ${evalRes.summaryLabel}`;
+            }
+          };
+
+          if (field === "soSVThucTe") {
+            syncSpecialRuleOnCard(val);
+          } else if (field === "soLuong") {
+            row.soLuongHD = val;
+            if (row.donViTinh === "SV") {
+              row.soSV = val;
+              row.soSVThucTe = Math.round(val);
+              if (specialRule) syncSpecialRuleOnCard(val);
+            } else {
+              row.soGio = val;
+              if (row.donViTinh === "Giờ") row.soGioDinhMuc = val;
+            }
           } else if (field === "soTinChi") {
             row.soTC = val;
-          } else if (field === "heSo") {
+          } else if (field === "heSo" && canEditFactor) {
             row.heSoLop = val;
+            row.factorOverrideApproved = true;
+            const badgeEl = card.querySelector(".v2-special-rule-badge");
+            if (badgeEl && specialRule) {
+              badgeEl.classList.remove("mode-default", "mode-student");
+              badgeEl.classList.add("mode-override");
+              badgeEl.textContent = `🔐 Quản lý đã chỉnh hệ số riêng (${val}) — ưu tiên trên quy tắc ${specialRule.khoa || "Khoa"}`;
+            }
           }
         } else if (this.currentZone === "v3") {
           if (field === "soLuong") {
@@ -1770,12 +2039,27 @@ window.DetailsModule = {
       return;
     }
 
-    const soLuong = this.parseNum(document.getElementById("newZ_soLuong")?.value, 0);
+    let soLuong = this.parseNum(document.getElementById("newZ_soLuong")?.value, 0);
+    const soSVThucTe = this.currentZone === "v2"
+      ? Math.max(0, Math.round(this.parseNum(document.getElementById("newZ_soSVThucTe")?.value, soLuong)))
+      : 0;
     const defaultFactor = this.currentZone === "v3" ? 0.04 : (this.currentZone === "v4" ? 0.8 : 1);
-    const heSo = this.parseNum(document.getElementById("newZ_heSo")?.value, defaultFactor) || defaultFactor;
+    let heSo = this.parseNum(document.getElementById("newZ_heSo")?.value, defaultFactor) || defaultFactor;
     const defaultUnit = this.currentZone === "v3" ? "Bài" : (this.currentZone === "v4" ? "Đề" : "SV");
-    const donViTinh = (document.getElementById("newZ_donViTinh")?.value || defaultUnit).trim();
+    let donViTinh = (document.getElementById("newZ_donViTinh")?.value || defaultUnit).trim();
     const lanThi = (document.getElementById("newZ_lanThi")?.value || "1").trim() || "1";
+
+    if (this.currentZone === "v2") {
+      const rule = this.findSpecialRule({ maChu, maSo, loaiLop });
+      if (rule && window.AppUtils && !this.canEditCourseFactor()) {
+        const evalRes = window.AppUtils.evaluateSpecialCourseRule(rule, soSVThucTe, rule.vuotSoGio);
+        if (evalRes) {
+          donViTinh = evalRes.donViTinh;
+          soLuong = evalRes.soLuong;
+          heSo = evalRes.heSo;
+        }
+      }
+    }
 
     const v2SyncStatus = this.currentZone === "v2"
       ? (this.isInTkbCatalog({ maChu, maSo, tenMon, khoiLop, loaiLop, hocKy }) ? "MATCHED_TKB" : "NOT_IN_TKB")
@@ -1783,7 +2067,7 @@ window.DetailsModule = {
 
     const newItem = this.normalizeIncomingItem({
       maChu, maSo, tenMon, khoiLop, loaiLop, hocKy, soTinChi, lanThi,
-      donViTinh, soLuong, soLuongHD: soLuong, soBaiCham: soLuong, soDe: soLuong,
+      donViTinh, soLuong, soLuongHD: soLuong, soSVThucTe, soBaiCham: soLuong, soDe: soLuong,
       heSo, quyChuan: this.roundNum(soLuong * heSo, 2),
       syncStatus: v2SyncStatus,
       _edited: true
@@ -1914,9 +2198,16 @@ window.DetailsModule = {
           };
 
       const canApprove = this.canApproveNonTkb();
+      const canEditFactor = this.canEditCourseFactor();
       const approvedNonTkbKeys = canApprove
         ? [...(this.zonesData.v1 || []), ...(this.zonesData.v2 || [])]
             .filter(it => it && it.syncStatus === "NOT_IN_TKB" && it.approvedForTkb)
+            .map(it => this.getTkbClassKey(it))
+            .filter(Boolean)
+        : [];
+      const factorOverrideKeys = canEditFactor
+        ? [...(this.zonesData.v1 || []), ...(this.zonesData.v2 || [])]
+            .filter(it => it && it.factorOverrideApproved)
             .map(it => this.getTkbClassKey(it))
             .filter(Boolean)
         : [];
@@ -1927,6 +2218,7 @@ window.DetailsModule = {
         fileUrl: this.fileUrl,
         ...auditMeta,
         approvedNonTkbKeys,
+        factorOverrideKeys,
         totalQuyChuan: breakdown.grandTotal,
         kl01Breakdown: {
           hk1: breakdown.hk1,

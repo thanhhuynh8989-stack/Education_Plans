@@ -8,7 +8,7 @@
   <meta name="description" content="Hệ thống Quản lý & Thống kê Kế hoạch Khối lượng Đào tạo Đại học Duy Tân (Mẫu KL 01a – KL 04)">
   <title>Hệ Thống Quản Lý Khối Lượng Giảng Dạy - DTU</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%231a56db'/%3E%3Ctext x='50%25' y='54%25' dominant-baseline='middle' text-anchor='middle' font-size='36'%3E%F0%9F%8E%93%3C/text%3E%3C/svg%3E">
-  <link rel="stylesheet" href="css/style.css?v=24">
+  <link rel="stylesheet" href="css/style.css?v=25">
   <script async src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 </head>
 <body>
@@ -272,26 +272,190 @@
         <div id="classesPaginationBar" class="pagination-bar" hidden></div>
       </section>
 
-      <!-- TAB 3: DANH MỤC HỌC PHẦN & HỆ SỐ -->
+      <!-- TAB 3: DANH MỤC HỌC PHẦN & QUY TẮC HỆ SỐ ĐẶC BIỆT -->
       <section id="tab-dmhp" class="tab-panel" role="tabpanel" aria-labelledby="nav-tab-dmhp" hidden>
-        <div class="toolbar-card">
-          <div class="search-filters">
-            <input type="search" id="dmhpSearchInput" placeholder="🔍 Tìm Mã học phần hoặc Tên môn..." aria-label="Tìm danh mục học phần">
-            <select id="dmhpBoMonFilter" aria-label="Lọc theo Bộ môn quản lý">
-              <option value="">-- Tất cả Bộ môn QL --</option>
-            </select>
-            <label class="checkbox-chip">
-              <input type="checkbox" id="dmhpDirtyOnly">
-              <span>Chỉ hiện đã sửa</span>
-            </label>
-            <span id="dmhpCountBadge" class="badge-info">Tổng số: 0 học phần</span>
+        <div class="subtab-bar" role="tablist" aria-label="Phân mục Danh mục học phần">
+          <button type="button" role="tab" aria-selected="true" class="subtab-btn active" data-subtab="dmhp-catalog" onclick="window.CoursesModule.switchDmhpSubtab('dmhp-catalog')">
+            📚 Danh mục Học phần chuẩn (DM_HOC_PHAN)
+          </button>
+          <button type="button" role="tab" aria-selected="false" class="subtab-btn" data-subtab="dmhp-special" onclick="window.CoursesModule.switchDmhpSubtab('dmhp-special')">
+            📐 Quy tắc Hệ số Đặc biệt theo Sĩ số (DM_HE_SO_DAC_BIET)
+          </button>
+        </div>
+
+        <!-- PHÂN MỤC 3A: DM_HOC_PHAN -->
+        <div id="subpanel-dmhp-catalog" class="subtab-panel">
+          <div class="toolbar-card">
+            <div class="search-filters">
+              <input type="search" id="dmhpSearchInput" placeholder="🔍 Tìm Mã học phần hoặc Tên môn..." aria-label="Tìm danh mục học phần">
+              <select id="dmhpBoMonFilter" aria-label="Lọc theo Bộ môn quản lý">
+                <option value="">-- Tất cả Bộ môn QL --</option>
+              </select>
+              <label class="checkbox-chip">
+                <input type="checkbox" id="dmhpDirtyOnly">
+                <span>Chỉ hiện đã sửa</span>
+              </label>
+              <span id="dmhpCountBadge" class="badge-info">Tổng số: 0 học phần</span>
+            </div>
+            <div class="batch-actions">
+              <button type="button" class="btn-secondary" onclick="window.CoursesModule.loadDmhp()">🔄 Tải lại</button>
+              <button type="button" id="btnSaveDmhp" class="btn-primary" onclick="window.CoursesModule.saveDmhp()">💾 Lưu thay đổi Hệ số</button>
+            </div>
           </div>
-          <div class="batch-actions">
-            <button type="button" class="btn-secondary" onclick="window.CoursesModule.loadDmhp()">🔄 Tải lại</button>
-            <button type="button" id="btnSaveDmhp" class="btn-primary" onclick="window.CoursesModule.saveDmhp()">💾 Lưu thay đổi Hệ số</button>
+          <div id="dmhpContainer" class="dmhp-list"></div>
+        </div>
+
+        <!-- PHÂN MỤC 3B: DM_HE_SO_DAC_BIET (CẤU HÌNH THEO KHOA & NGƯỠNG SV) -->
+        <div id="subpanel-dmhp-special" class="subtab-panel" hidden>
+          <div class="special-rules-banner">
+            <strong>📐 Quy tắc tính hệ số động theo giới hạn sĩ số (Vùng 2 — giữ đúng Loại lớp):</strong>
+            Khi <strong>Số SV ≥ Ngưỡng SV</strong> (bao gồm bằng đúng giới hạn) → tự động tính theo <strong>mặc định</strong> (VD: <code>Giờ × 0.8</code>).
+            Khi <strong>Số SV &lt; Ngưỡng SV</strong> → tự động tính theo <strong>Số lượng SV × Hệ số SV đặc biệt</strong> trong danh sách.
+            Mỗi học phần có giới hạn riêng do Quản trị / Lãnh đạo Khoa cấu hình.
+          </div>
+
+          <div class="toolbar-card">
+            <div class="search-filters">
+              <input type="search" id="specialRuleSearchInput" placeholder="🔍 Tìm Mã HP (CIE377), Tên môn, Khoa..." aria-label="Tìm quy tắc hệ số đặc biệt">
+              <select id="specialRuleKhoaFilter" aria-label="Lọc theo Khoa">
+                <option value="">-- Tất cả Khoa --</option>
+              </select>
+              <select id="specialRuleStatusFilter" aria-label="Lọc trạng thái hiệu lực">
+                <option value="">-- Tất cả trạng thái --</option>
+                <option value="active">✅ Đang áp dụng</option>
+                <option value="inactive">⏸️ Tạm tắt</option>
+              </select>
+              <span id="specialRulesCountBadge" class="badge-info">0 quy tắc</span>
+            </div>
+            <div class="batch-actions">
+              <button type="button" class="btn-info" onclick="window.CoursesModule.openSpecialRuleForm()">➕ Thêm quy tắc HP</button>
+              <button type="button" class="btn-secondary" onclick="window.CoursesModule.loadSpecialRules(true)">🔄 Tải lại</button>
+              <button type="button" id="btnSaveSpecialRules" class="btn-primary" onclick="window.CoursesModule.saveSpecialRules()">💾 Lưu Quy tắc Đặc biệt</button>
+            </div>
+          </div>
+
+          <!-- FORM THÊM / SỬA QUY TẮC ĐẶC BIỆT -->
+          <div id="specialRuleEditorBox" class="inline-add-box special-rule-editor" hidden>
+            <div class="inline-add-header">
+              <span id="specialRuleEditorTitle" class="inline-add-title">➕ Thêm học phần vào danh sách quy tắc đặc biệt</span>
+              <button type="button" class="btn-secondary btn-sm" onclick="window.CoursesModule.closeSpecialRuleForm()">✖ Đóng</button>
+            </div>
+            <input type="hidden" id="sr_editIndex" value="-1">
+            <div class="inline-form-grid">
+              <div>
+                <label class="field-label" for="sr_khoa">Khoa quản lý *</label>
+                <input type="text" id="sr_khoa" class="field-input" list="sr_khoaDatalist" placeholder="VD: KHOA XÂY DỰNG">
+                <datalist id="sr_khoaDatalist"></datalist>
+              </div>
+              <div>
+                <label class="field-label" for="sr_maChu">Mã chữ *</label>
+                <input type="text" id="sr_maChu" class="field-input" placeholder="VD: CIE hoặc CSU-CIE" oninput="window.CoursesModule.onSpecialRuleFormChange()">
+              </div>
+              <div>
+                <label class="field-label" for="sr_maSo">Mã số *</label>
+                <input type="text" id="sr_maSo" class="field-input" placeholder="VD: 377" oninput="window.CoursesModule.onSpecialRuleFormChange()">
+              </div>
+              <div>
+                <label class="field-label" for="sr_loaiLop">Loại lớp (Vùng 2) *</label>
+                <select id="sr_loaiLop" class="field-input" onchange="window.CoursesModule.onSpecialRuleFormChange()">
+                  <option value="PRJ">PRJ</option>
+                  <option value="INT">INT</option>
+                  <option value="CLC">CLC</option>
+                  <option value="LAB">LAB</option>
+                  <option value="WOR">WOR</option>
+                  <option value="STD">STD</option>
+                  <option value="LEC">LEC</option>
+                </select>
+              </div>
+              <div class="col-span-full">
+                <label class="field-label" for="sr_tenHP">Tên học phần</label>
+                <input type="text" id="sr_tenHP" class="field-input" placeholder="VD: Đồ Án Kết Cấu Bê Tông Cốt Thép">
+              </div>
+              <div class="field-grid-4 col-span-full">
+                <div>
+                  <label class="field-label" for="sr_nguongSV">Ngưỡng SV (giới hạn riêng) *</label>
+                  <input type="text" inputmode="numeric" autocomplete="off" id="sr_nguongSV" value="19" class="field-input" oninput="window.CoursesModule.onSpecialRuleFormChange()" onblur="window.CoursesModule.normalizeRuleInputEl(this, true)">
+                </div>
+                <div>
+                  <label class="field-label" for="sr_dieuKienVuot">Ranh giới mặc định</label>
+                  <select id="sr_dieuKienVuot" class="field-input" onchange="window.CoursesModule.onSpecialRuleFormChange()">
+                    <option value=">=" selected>SV ≥ Ngưỡng (Bằng ngưỡng tính mặc định)</option>
+                    <option value=">">SV &gt; Ngưỡng (Chỉ vượt hẳn mới tính mặc định)</option>
+                  </select>
+                </div>
+                <div>
+                  <label class="field-label" for="sr_vuotSoGio">Giờ định mức (khi đạt ngưỡng)</label>
+                  <input type="text" inputmode="decimal" autocomplete="off" id="sr_vuotSoGio" value="30" placeholder="VD: 30 hoặc 45" class="field-input" oninput="window.CoursesModule.onSpecialRuleFormChange()" onblur="window.CoursesModule.normalizeRuleInputEl(this, false)">
+                </div>
+                <div>
+                  <label class="field-label" for="sr_vuotHeSo">Hệ số mặc định (khi đạt ngưỡng)</label>
+                  <input type="text" inputmode="decimal" autocomplete="off" id="sr_vuotHeSo" value="0.8" placeholder="VD: 0.8" class="field-input" oninput="window.CoursesModule.onSpecialRuleFormChange()" onblur="window.CoursesModule.normalizeRuleInputEl(this, false)">
+                </div>
+              </div>
+              <div class="field-grid-4 col-span-full">
+                <div>
+                  <label class="field-label" for="sr_vuotDVT">ĐVT khi đạt ngưỡng</label>
+                  <select id="sr_vuotDVT" class="field-input" onchange="window.CoursesModule.onSpecialRuleFormChange()">
+                    <option value="Giờ" selected>Giờ</option>
+                    <option value="SV">SV</option>
+                    <option value="Nhóm">Nhóm</option>
+                  </select>
+                </div>
+                <div>
+                  <label class="field-label" for="sr_thapDVT">ĐVT khi thấp hơn ngưỡng</label>
+                  <select id="sr_thapDVT" class="field-input" onchange="window.CoursesModule.onSpecialRuleFormChange()">
+                    <option value="SV" selected>SV</option>
+                    <option value="Giờ">Giờ</option>
+                    <option value="Nhóm">Nhóm</option>
+                  </select>
+                </div>
+                <div>
+                  <label class="field-label" for="sr_thapHeSoSV">Hệ số theo SV (khi &lt; ngưỡng) *</label>
+                  <input type="text" inputmode="decimal" autocomplete="off" id="sr_thapHeSoSV" value="1.28" placeholder="VD: 1.28 hoặc 1,5" class="field-input" oninput="window.CoursesModule.onSpecialRuleFormChange()" onblur="window.CoursesModule.normalizeRuleInputEl(this, false)">
+                </div>
+                <div>
+                  <label class="field-label" for="sr_hieuLuc">Trạng thái áp dụng</label>
+                  <select id="sr_hieuLuc" class="field-input" onchange="window.CoursesModule.onSpecialRuleFormChange()">
+                    <option value="true" selected>✅ Đang áp dụng</option>
+                    <option value="false">⏸️ Tạm tắt</option>
+                  </select>
+                </div>
+              </div>
+              <div class="col-span-full">
+                <label class="field-label" for="sr_ghiChu">Ghi chú (VD: Công văn Khoa Xây dựng)</label>
+                <input type="text" id="sr_ghiChu" class="field-input" placeholder="Ghi chú nguồn yêu cầu điều chỉnh...">
+              </div>
+            </div>
+
+            <!-- MÔ PHỎNG KIỂM THỬ NGƯỠNG SV NGAY TRÊN FORM -->
+            <div class="special-rule-sim-box" id="specialRuleSimPreview"></div>
+
+            <div class="inline-form-actions">
+              <button type="button" class="btn-secondary btn-sm" onclick="window.CoursesModule.closeSpecialRuleForm()">Hủy</button>
+              <button type="button" class="btn-success btn-sm" onclick="window.CoursesModule.applySpecialRuleForm()">✔ Áp dụng vào danh sách</button>
+            </div>
+          </div>
+
+          <div class="table-wrapper" tabindex="0" role="region" aria-label="Danh sách quy tắc hệ số đặc biệt">
+            <table class="data-table special-rules-table">
+              <thead>
+                <tr>
+                  <th scope="col">Khoa</th>
+                  <th scope="col">Học phần</th>
+                  <th scope="col">Loại</th>
+                  <th scope="col">Giới hạn SV</th>
+                  <th scope="col">Khi đạt ngưỡng (Mặc định)</th>
+                  <th scope="col">Khi thấp hơn (Theo SV)</th>
+                  <th scope="col">Trạng thái</th>
+                  <th scope="col">Thao tác</th>
+                </tr>
+              </thead>
+              <tbody id="specialRulesTableBody">
+                <tr><td colspan="8" class="table-empty-cell">Đang nạp danh sách quy tắc đặc biệt...</td></tr>
+              </tbody>
+            </table>
           </div>
         </div>
-        <div id="dmhpContainer" class="dmhp-list"></div>
       </section>
 
       <!-- TAB 4: UPLOAD TKB TỔNG -->
@@ -299,7 +463,7 @@
         <div class="upload-card">
           <h2>📤 Tải lên File Excel Thời Khóa Biểu Tổng</h2>
           <p class="upload-desc">
-            Hệ thống sẽ tự động chuẩn hóa cột theo cấu hình MASTER và tra cứu lại toàn bộ hệ số từ <code>DM_HOC_PHAN</code>.
+            Hệ thống tự chuẩn hóa cột theo cấu hình MASTER, áp dụng <strong>Quy tắc hệ số đặc biệt theo sĩ số</strong> (<code>DM_HE_SO_DAC_BIET</code>), tra cứu <code>DM_HOC_PHAN</code> và bảo toàn hệ số đã được Quản lý duyệt.
           </p>
 
           <div id="uploadDropzone" class="upload-dropzone" tabindex="0" role="button" aria-label="Chọn hoặc kéo thả file Excel thời khóa biểu">
@@ -340,6 +504,10 @@
               <label class="checkbox-chip">
                 <input type="checkbox" id="uploadPreserveSplitV2Chk" checked>
                 <span>Giữ các dòng chia nhóm Vùng 2 (<code>INT/PRJ/CLC</code>) đã có log chỉnh sửa (cột AK)</span>
+              </label>
+              <label class="checkbox-chip">
+                <input type="checkbox" id="uploadPreserveApprovedFactorsChk" checked>
+                <span>Bảo toàn hệ số riêng đã được TBM/TK/PK/ADMIN duyệt (<code>[FACTOR_APPROVED]</code>)</span>
               </label>
               <label class="checkbox-chip">
                 <input type="checkbox" id="uploadMarkAffectedChk" checked>
@@ -453,14 +621,14 @@
     </div>
   </dialog>
 
-  <script src="js/config.js?v=27"></script>
-  <script src="js/utils.js?v=27"></script>
-  <script src="js/api.js?v=27"></script>
-  <script src="js/auth-sso.js?v=27"></script>
-  <script src="js/teachers-ui.js?v=27"></script>
-  <script src="js/details-modal.js?v=27"></script>
-  <script src="js/courses-dmhp.js?v=27"></script>
-  <script src="js/reports-upload.js?v=27"></script>
-  <script src="js/main.js?v=27"></script>
+  <script src="js/config.js?v=28"></script>
+  <script src="js/utils.js?v=28"></script>
+  <script src="js/api.js?v=28"></script>
+  <script src="js/auth-sso.js?v=28"></script>
+  <script src="js/teachers-ui.js?v=28"></script>
+  <script src="js/details-modal.js?v=28"></script>
+  <script src="js/courses-dmhp.js?v=28"></script>
+  <script src="js/reports-upload.js?v=28"></script>
+  <script src="js/main.js?v=28"></script>
 </body>
 </html>

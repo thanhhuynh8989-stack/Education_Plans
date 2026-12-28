@@ -333,6 +333,22 @@ window.ReportsModule = {
       </div>
     ` : `<div class="upload-warn-callout">⚠️ Không có dòng nào khớp với phạm vi học kỳ đang chọn (${esc(targetSemesters.join(", "))}).</div>`;
 
+    const rulesMap = (window.DetailsModule && window.DetailsModule.specialRulesMap)
+      ? window.DetailsModule.specialRulesMap
+      : (window.CoursesModule && Array.isArray(window.CoursesModule.specialRules) && window.AppUtils
+          ? window.AppUtils.buildSpecialRulesMap(window.CoursesModule.specialRules)
+          : {});
+    let specialRuleHits = 0;
+    if (window.AppUtils && Object.keys(rulesMap).length > 0) {
+      filtered.forEach(r => {
+        const key = window.AppUtils.makeSpecialRuleKey(r[2], r[3], r[10]);
+        if (key && rulesMap[key]) specialRuleHits++;
+      });
+    }
+    const specialRulePill = specialRuleHits > 0
+      ? `<span class="upload-stat-pill info">📐 Quy tắc SV đặc biệt: ${specialRuleHits} dòng</span>`
+      : "";
+
     box.hidden = false;
     box.innerHTML = `
       <div><strong>🔎 Kiểm tra trước khi tải lên — Sheet <code>${esc(parsed.sheetName)}</code></strong> (Header dòng ${parsed.headerRowIdx + 1})</div>
@@ -341,6 +357,7 @@ window.ReportsModule = {
         <span class="upload-stat-pill info">HK I: ${parsed.semCounts["1"]}</span>
         <span class="upload-stat-pill info">HK II: ${parsed.semCounts["2"]}</span>
         <span class="upload-stat-pill info">HK Hè: ${parsed.semCounts["HÈ"]}</span>
+        ${specialRulePill}
         <span class="upload-stat-pill ${parsed.unassignedCount > 0 ? "warn" : "ok"}">Chưa gán GV: ${parsed.unassignedCount}</span>
         <span class="upload-stat-pill">📦 Chia ${totalChunks} lô (${this.UPLOAD_CHUNK_SIZE} dòng/lô)</span>
       </div>
@@ -485,6 +502,7 @@ window.ReportsModule = {
     }
 
     const preserveSplitV2 = document.getElementById("uploadPreserveSplitV2Chk")?.checked !== false;
+    const preserveApprovedFactors = document.getElementById("uploadPreserveApprovedFactorsChk")?.checked !== false;
     const markAffectedTeachers = document.getElementById("uploadMarkAffectedChk")?.checked !== false;
     const auditMeta = (window.AuthModule && typeof window.AuthModule.getAuditUserMeta === "function")
       ? window.AuthModule.getAuditUserMeta()
@@ -534,6 +552,7 @@ window.ReportsModule = {
           targetSemesters: targetSemesters,
           semesterScope: scopeVal,
           preserveSplitV2: preserveSplitV2,
+          preserveApprovedFactors: preserveApprovedFactors,
           markAffectedTeachers: markAffectedTeachers,
           ...auditMeta
         });

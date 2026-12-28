@@ -186,6 +186,167 @@ window.AppUtils = {
   },
 
   /**
+   * Chuẩn hóa mã ghép học phần (vd: "CIE", "377" -> "CIE377"; "CSU-CIE 324" -> "CSU-CIE324").
+   */
+  normalizeCourseCode(maChu, maSo = "") {
+    return `${String(maChu || "").trim()}${String(maSo || "").trim()}`
+      .replace(/\s+/g, "")
+      .toUpperCase();
+  },
+
+  /**
+   * Tạo khóa tra cứu quy tắc hệ số đặc biệt theo sĩ số: "<MAGHEP>|<LOAILOP>" (vd: "CIE377|PRJ").
+   */
+  makeSpecialRuleKey(maChuOrGhep, maSoOrLoai, loaiLopMaybe) {
+    const hasThree = loaiLopMaybe !== undefined;
+    const maGhep = hasThree
+      ? this.normalizeCourseCode(maChuOrGhep, maSoOrLoai)
+      : this.normalizeCourseCode(maChuOrGhep, "");
+    const loai = String(hasThree ? loaiLopMaybe : (maSoOrLoai || "")).trim().toUpperCase();
+    if (!maGhep || !loai) return "";
+    return `${maGhep}|${loai}`;
+  },
+
+  /**
+   * Chuẩn hóa 1 bản ghi quy tắc hệ số đặc biệt từ sheet DM_HE_SO_DAC_BIET.
+   * Quy ước ranh giới mặc định: Số SV >= Ngưỡng SV -> tính theo mặc định (Giờ × Hệ số mặc định);
+   * Số SV < Ngưỡng SV -> tính theo Số lượng SV × Hệ số SV trong danh sách (giữ nguyên Vùng 2).
+   */
+  normalizeSpecialRule(raw = {}) {
+    const maChuRaw = String(raw.maChu || raw.maNganh || "").trim().toUpperCase();
+    const maSoRaw = String(raw.maSo || raw.soHieu || "").trim();
+    const maGhepRaw = String(raw.maGhep || raw.maHP || "").trim();
+    const maGhep = maGhepRaw
+      ? this.normalizeCourseCode(maGhepRaw, "")
+      : this.normalizeCourseCode(maChuRaw, maSoRaw);
+
+    let maChu = maChuRaw;
+    let maSo = maSoRaw;
+    if ((!maChu || !maSo) && maGhep) {
+      const m = maGhep.match(/^([A-Z0-9-]+?)(\d+[A-Z]*)$/);
+      if (m) {
+        if (!maChu) maChu = m[1];
+        if (!maSo) maSo = m[2];
+      }
+    }
+
+    const loaiLop = String(raw.loaiLop || raw.loaiHinh || "PRJ").trim().toUpperCase() || "PRJ";
+    const nguongSV = Math.max(0, Math.round(this.parseDecimalInput(raw.nguongSV ?? raw.gioiHanSV, 0)));
+    const rawOp = String(raw.dieuKienVuot || ">=").trim();
+    const dieuKienVuot = rawOp === ">" ? ">" : ">=";
+    const vuotDVT = String(raw.vuotDVT || raw.donViTinhMacDinh || "Giờ").trim() || "Giờ";
+    const vuotSoGio = Math.max(0, this.parseDecimalInput(raw.vuotSoGio ?? raw.soGioMacDinh ?? raw.gioDayHD, 0));
+    const vuotHeSo = this.parseDecimalInput(raw.vuotHeSo ?? raw.heSoMacDinh ?? raw.heSoGioDay, 0.8);
+    const thapDVT = String(raw.thapDVT || raw.donViTinhSV || "SV").trim() || "SV";
+    const thapHeSoSV = this.parseDecimalInput(raw.thapHeSoSV ?? raw.heSoSV ?? raw.heSoSinhVien, 1);
+
+    const hieuLucRaw = raw.hieuLuc;
+    const hieuLuc = !(
+      hieuLucRaw === false ||
+      String(hieuLucRaw ?? "TRUE").trim().toUpperCase() === "FALSE" ||
+      String(hieuLucRaw ?? "1").trim() === "0" ||
+      String(hieuLucRaw ?? "").trim().toUpperCase() === "OFF"
+    );
+
+    return {
+      rowIndex: Number(raw.rowIndex || 0) || 0,
+      khoa: String(raw.khoa || raw.khoaQL || "").trim(),
+      maChu,
+      maSo,
+      maGhep,
+      tenHP: String(raw.tenHP || raw.tenMon || raw.monHuongDan || "").trim(),
+      loaiLop,
+      nguongSV,
+      dieuKienVuot,
+      vuotDVT,
+      vuotSoGio,
+      vuotHeSo: vuotHeSo > 0 ? vuotHeSo : 0.8,
+      thapDVT,
+      thapHeSoSV: thapHeSoSV > 0 ? thapHeSoSV : 1,
+      hieuLuc,
+      ghiChu: String(raw.ghiChu || "").trim(),
+      updatedAt: String(raw.updatedAt || raw.capNhatCuoi || "").trim()
+    };
+  },
+
+  /**
+   * Dựng Map tra cứu nhanh quy tắc đang bật theo key "<MAGHEP>|<LOAILOP>".
+   */
+  buildSpecialRulesMap(rulesList = []) {
+    const map = {};
+    (Array.isArray(rulesList) ? rulesList : []).forEach(r => {
+      const norm = this.normalizeSpecialRule(r);
+      if (!norm.hieuLuc) return;
+      const key = this.makeSpecialRuleKey(norm.maGhep, norm.loaiLop);
+      if (key) map[key] = norm;
+    });
+    return map;
+  },
+
+  /**
+   * Đánh giá quy tắc hệ số đặc biệt cho 1 lớp dựa trên Sĩ số thực tế (soSV).
+   * - Nếu soSV == nguongSV (mặc định toán tử ">=") hoặc vượt ngưỡng: tính theo mặc định (ĐVT Giờ × Hệ số mặc định).
+   * - Nếu soSV < nguongSV: tính theo Số lượng SV × Hệ số SV đặc biệt trong danh sách.
+   * - Lớp vẫn nằm ở Vùng 2 đúng Loại lớp.
+   */
+  evaluateSpecialCourseRule(rule, soSV, fallbackSoGio = 0) {
+    if (!rule) return null;
+    const norm = rule.maGhep ? rule : this.normalizeSpecialRule(rule);
+    if (!norm.hieuLuc) return null;
+
+    const sv = Math.max(0, Math.round(this.parseDecimalInput(soSV, 0)));
+    const threshold = Math.max(0, Math.round(this.parseDecimalInput(norm.nguongSV, 0)));
+    const hasThreshold = threshold > 0;
+    const op = norm.dieuKienVuot === ">" ? ">" : ">=";
+    const isAtOrAbove = hasThreshold
+      ? (op === ">" ? (sv > threshold) : (sv >= threshold))
+      : false;
+
+    const khoaLabel = norm.khoa || "Khoa";
+    if (isAtOrAbove) {
+      const fbGio = Math.max(0, this.parseDecimalInput(fallbackSoGio, 0));
+      const soLuong = norm.vuotSoGio > 0 ? norm.vuotSoGio : (fbGio > 0 ? fbGio : 30);
+      const heSo = norm.vuotHeSo > 0 ? norm.vuotHeSo : 0.8;
+      const donViTinh = norm.vuotDVT || "Giờ";
+      const quyChuan = this.roundNumber(soLuong * heSo, 2);
+      return {
+        matched: true,
+        mode: "DEFAULT_HOURS",
+        isAtOrAbove: true,
+        soSV: sv,
+        threshold,
+        operator: op,
+        donViTinh,
+        soLuong,
+        heSo,
+        quyChuan,
+        summaryLabel: `Quy tắc ${khoaLabel} (${sv} SV ${op} ${threshold}): tính mặc định theo ${donViTinh} (${soLuong} × ${heSo} = ${quyChuan.toFixed(2)} giờ)`,
+        rule: norm
+      };
+    }
+
+    const heSo = norm.thapHeSoSV > 0 ? norm.thapHeSoSV : 1;
+    const donViTinh = norm.thapDVT || "SV";
+    const soLuong = sv;
+    const quyChuan = this.roundNumber(soLuong * heSo, 2);
+    const condText = hasThreshold ? `${sv} SV < ${threshold}` : `${sv} SV (chỉ tính theo SV)`;
+    return {
+      matched: true,
+      mode: "BY_STUDENT",
+      isAtOrAbove: false,
+      soSV: sv,
+      threshold,
+      operator: op,
+      donViTinh,
+      soLuong,
+      heSo,
+      quyChuan,
+      summaryLabel: `Quy tắc ${khoaLabel} (${condText}): tính theo ${donViTinh} (${sv} × ${heSo} = ${quyChuan.toFixed(2)} giờ)`,
+      rule: norm
+    };
+  },
+
+  /**
    * Debounce hàm tìm kiếm/lọc để giảm re-render DOM khi gõ nhanh.
    */
   debounce(fn, delayMs = 180) {
