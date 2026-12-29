@@ -693,6 +693,7 @@ window.DetailsModule = {
     this.zoneSemesterFilter = "all";
     this.zoneSearchQuery = "";
     this.hasUnsavedChanges = false;
+    this._isSaving = false;
     this.isLocked = false;
     this.isMasterLocked = false;
     this.isIndividualLocked = false;
@@ -847,12 +848,18 @@ window.DetailsModule = {
   setSaveButtonState(enabled) {
     const btnSave = document.getElementById("btnSaveDetails");
     if (!btnSave) return;
+    if (this._isSaving) {
+      btnSave.disabled = true;
+      btnSave.className = "btn-save-disabled";
+      btnSave.textContent = "⏳ Đang lưu...";
+      return;
+    }
     const effectiveEnabled = Boolean(enabled) && !this.isLocked;
     btnSave.disabled = !effectiveEnabled;
     btnSave.className = effectiveEnabled ? "btn-save-active" : "btn-save-disabled";
     if (this.isLocked) {
       btnSave.textContent = this.isMasterLocked ? "🔒 KHÓA HỆ THỐNG" : "🔒 ĐÃ KHÓA";
-    } else if (btnSave.textContent !== "⏳ Đang lưu..." && btnSave.textContent !== "⏳ Đang kiểm tra khóa...") {
+    } else {
       btnSave.textContent = "💾 CẬP NHẬT";
     }
   },
@@ -1019,16 +1026,16 @@ window.DetailsModule = {
     let zoneSpecificInputs = "";
     if (zoneKey === "v1") {
       zoneSpecificInputs = `
-        <div class="field-grid-4 col-span-full">
+        <div class="${canEditFactor ? "field-grid-4" : "field-grid-2"} col-span-full">
           <div>
             <label class="field-label" for="newZ_soSV">Số sinh viên</label>
             <input type="text" inputmode="numeric" autocomplete="off" id="newZ_soSV" value="0" class="field-input" oninput="window.DetailsModule.onNewZoneSoSvInput()" onblur="window.DetailsModule.normalizeDecimalFieldEl(this, 0, 0, true)" />
           </div>
-          <div>
+          <div ${canEditFactor ? "" : "hidden"}>
             <label class="field-label" for="newZ_heSoLop">Hệ số lớp (công thức)</label>
             <input type="text" id="newZ_heSoLop" value="1.00" readonly disabled tabindex="-1" class="field-input field-formula" title="Tự động tính theo công thức HLOOKUP(Số SV, hs!$A$1:$I$2, 2, 1)" />
           </div>
-          <div>
+          <div ${canEditFactor ? "" : "hidden"}>
             <label class="field-label" for="newZ_heSoMon">${canEditFactor ? "Hệ số môn" : "Hệ số môn (chỉ QL sửa)"}</label>
             <input type="text" inputmode="decimal" autocomplete="off" id="newZ_heSoMon" value="1" placeholder="VD: 0.6 hoặc 0,6" class="${factorInputClass}" ${factorLockAttrs} onblur="window.DetailsModule.normalizeDecimalFieldEl(this, 0.1, 1, false)" />
           </div>
@@ -1041,20 +1048,20 @@ window.DetailsModule = {
     } else if (zoneKey === "v2") {
       const unitOptions = this.V2_UNITS.map(u => `<option value="${u}">${u}</option>`).join("");
       zoneSpecificInputs = `
-        <div class="field-grid-4 col-span-full">
+        <div id="newZ_v2Grid" class="${canEditFactor ? "field-grid-4" : "field-grid-3"} col-span-full">
           <div>
             <label class="field-label" for="newZ_soSVThucTe">Sĩ số lớp (SV)</label>
             <input type="text" inputmode="numeric" autocomplete="off" id="newZ_soSVThucTe" value="0" class="field-input" oninput="window.DetailsModule.onNewZoneV2Input()" onblur="window.DetailsModule.normalizeDecimalFieldEl(this, 0, 0, true)" />
           </div>
-          <div>
+          <div id="newZ_dvtWrap">
             <label class="field-label" for="newZ_donViTinh">Đơn vị tính</label>
             <select id="newZ_donViTinh" class="field-input">${unitOptions}</select>
           </div>
-          <div>
+          <div id="newZ_soLuongWrap">
             <label class="field-label" for="newZ_soLuong">Số lượng (SV/Giờ)</label>
             <input type="text" inputmode="decimal" autocomplete="off" id="newZ_soLuong" value="0" class="field-input" onblur="window.DetailsModule.normalizeDecimalFieldEl(this, 0, 0, false)" />
           </div>
-          <div>
+          <div ${canEditFactor ? "" : "hidden"}>
             <label class="field-label" for="newZ_heSo">${canEditFactor ? "Hệ số trung bình" : "Hệ số (chỉ QL sửa)"}</label>
             <input type="text" inputmode="decimal" autocomplete="off" id="newZ_heSo" value="1" placeholder="VD: 0.8 hoặc 0,8" class="${factorInputClass}" ${factorLockAttrs} onblur="window.DetailsModule.normalizeDecimalFieldEl(this, 0.01, 1, false)" />
           </div>
@@ -1063,7 +1070,7 @@ window.DetailsModule = {
       `;
     } else if (zoneKey === "v3") {
       zoneSpecificInputs = `
-        <div class="field-grid-3 col-span-full">
+        <div class="${canEditFactor ? "field-grid-3" : "field-grid-2"} col-span-full">
           <div>
             <label class="field-label" for="newZ_lanThi">Lần thi</label>
             <input type="text" id="newZ_lanThi" value="1" class="field-input" />
@@ -1072,7 +1079,7 @@ window.DetailsModule = {
             <label class="field-label" for="newZ_soLuong">Số bài chấm</label>
             <input type="text" inputmode="numeric" autocomplete="off" id="newZ_soLuong" value="0" class="field-input" onblur="window.DetailsModule.normalizeDecimalFieldEl(this, 0, 0, true)" />
           </div>
-          <div>
+          <div ${canEditFactor ? "" : "hidden"}>
             <label class="field-label" for="newZ_heSo">Hệ số</label>
             <input type="text" inputmode="decimal" autocomplete="off" id="newZ_heSo" value="0.04" placeholder="VD: 0.04 hoặc 0,04" class="field-input" onblur="window.DetailsModule.normalizeDecimalFieldEl(this, 0.01, 0.04, false)" />
           </div>
@@ -1080,7 +1087,7 @@ window.DetailsModule = {
       `;
     } else {
       zoneSpecificInputs = `
-        <div class="field-grid-3 col-span-full">
+        <div class="${canEditFactor ? "field-grid-3" : "field-grid-2"} col-span-full">
           <div>
             <label class="field-label" for="newZ_lanThi">Lần thi</label>
             <input type="text" id="newZ_lanThi" value="1" class="field-input" />
@@ -1089,7 +1096,7 @@ window.DetailsModule = {
             <label class="field-label" for="newZ_soLuong">Số đề</label>
             <input type="text" inputmode="numeric" autocomplete="off" id="newZ_soLuong" value="2" class="field-input" onblur="window.DetailsModule.normalizeDecimalFieldEl(this, 0, 0, true)" />
           </div>
-          <div>
+          <div ${canEditFactor ? "" : "hidden"}>
             <label class="field-label" for="newZ_heSo">Hệ số</label>
             <input type="text" inputmode="decimal" autocomplete="off" id="newZ_heSo" value="0.8" placeholder="VD: 0.8 hoặc 0,8" class="field-input" onblur="window.DetailsModule.normalizeDecimalFieldEl(this, 0.05, 0.8, false)" />
           </div>
@@ -1283,8 +1290,12 @@ window.DetailsModule = {
     const dvtEl = document.getElementById("newZ_donViTinh");
     const slEl = document.getElementById("newZ_soLuong");
     const hsEl = document.getElementById("newZ_heSo");
+    const dvtWrap = document.getElementById("newZ_dvtWrap");
+    const slWrap = document.getElementById("newZ_soLuongWrap");
+    const v2Grid = document.getElementById("newZ_v2Grid");
     const hintEl = document.getElementById("newZ_specialRuleHint");
     const svVal = Math.max(0, Math.round(this.parseNum(svEl?.value, 0)));
+    const canEditFactor = this.canEditCourseFactor();
 
     const rule = this.findSpecialRule({ maChu: maChuVal, maSo: maSoVal, loaiLop: loaiLopVal });
     if (rule && window.AppUtils) {
@@ -1293,6 +1304,11 @@ window.DetailsModule = {
         if (dvtEl) dvtEl.value = evalRes.donViTinh;
         if (slEl) slEl.value = evalRes.soLuong;
         if (hsEl) hsEl.value = evalRes.heSo;
+        if (!canEditFactor) {
+          if (dvtWrap) dvtWrap.hidden = true;
+          if (slWrap) slWrap.hidden = true;
+          if (v2Grid) v2Grid.className = "col-span-full";
+        }
         if (hintEl) {
           hintEl.hidden = false;
           hintEl.innerHTML = `<span class="special-rule-badge ${evalRes.isAtOrAbove ? "mode-default" : "mode-student"}">📐 ${this.escapeHtml(evalRes.summaryLabel)}</span>`;
@@ -1301,6 +1317,11 @@ window.DetailsModule = {
       }
     }
 
+    if (!canEditFactor) {
+      if (dvtWrap) dvtWrap.hidden = false;
+      if (slWrap) slWrap.hidden = false;
+      if (v2Grid) v2Grid.className = "field-grid-3 col-span-full";
+    }
     if (hintEl) {
       hintEl.hidden = true;
       hintEl.innerHTML = "";
@@ -1570,37 +1591,42 @@ window.DetailsModule = {
           : (this.parseNum(c.heSoLop, 1) || 1);
         const hsMonVal = this.parseNum(c.heSoMon, 1);
 
-        const hsMonFieldHtml = canEditFactor
-          ? `
-            <div>
-              <label class="field-label">Hệ số môn${c.factorOverrideApproved ? " 🔐" : ""}</label>
-              <input type="text" inputmode="decimal" autocomplete="off" class="cls-field field-input" data-field="heSoMon" data-type="number" data-min="0.1" data-fallback="1" value="${hsMonVal}" ${disabledAttr} />
-            </div>
-          `
-          : `
-            <div>
-              <label class="field-label">Hệ số môn (chỉ QL sửa)</label>
-              <input type="text" class="field-input field-formula v1-hesomon-locked" value="${hsMonVal}" readonly disabled tabindex="-1" title="Hệ số môn do Danh mục Học phần quy định. Chỉ TBM/TK/PK/ADMIN mới được điều chỉnh." />
+        if (canEditFactor) {
+          rowInputsHtml = `
+            <div class="field-grid-4">
+              <div>
+                <label class="field-label">Số sinh viên</label>
+                <input type="text" inputmode="numeric" autocomplete="off" class="cls-field field-input" data-field="soSV" data-type="number" data-int="1" data-min="0" value="${svNum}" ${disabledAttr} />
+              </div>
+              <div>
+                <label class="field-label">Hệ số lớp (công thức)</label>
+                <input type="text" class="field-input field-formula v1-heso-lop-display" value="${hslNum.toFixed(2)}" readonly disabled tabindex="-1" title="Tự động tính theo công thức HLOOKUP(Số SV, hs!$A$1:$I$2, 2, 1) — không chỉnh sửa thủ công" />
+              </div>
+              <div>
+                <label class="field-label">Hệ số môn${c.factorOverrideApproved ? " 🔐" : ""}</label>
+                <input type="text" inputmode="decimal" autocomplete="off" class="cls-field field-input" data-field="heSoMon" data-type="number" data-min="0.1" data-fallback="1" value="${hsMonVal}" ${disabledAttr} />
+              </div>
+              <div>
+                <label class="field-label">Giờ giảng dạy</label>
+                <input type="text" inputmode="decimal" autocomplete="off" class="cls-field field-input" data-field="soGio" data-type="number" data-min="0" value="${this.parseNum(c.soGio, 0)}" ${disabledAttr} />
+              </div>
             </div>
           `;
-
-        rowInputsHtml = `
-          <div class="field-grid-4">
-            <div>
-              <label class="field-label">Số sinh viên</label>
-              <input type="text" inputmode="numeric" autocomplete="off" class="cls-field field-input" data-field="soSV" data-type="number" data-int="1" data-min="0" value="${svNum}" ${disabledAttr} />
+        } else {
+          // GV thường: Ẩn toàn bộ các trường không thể sửa (Hệ số lớp công thức & Hệ số môn)
+          rowInputsHtml = `
+            <div class="field-grid-2">
+              <div>
+                <label class="field-label">Số sinh viên</label>
+                <input type="text" inputmode="numeric" autocomplete="off" class="cls-field field-input" data-field="soSV" data-type="number" data-int="1" data-min="0" value="${svNum}" ${disabledAttr} />
+              </div>
+              <div>
+                <label class="field-label">Giờ giảng dạy</label>
+                <input type="text" inputmode="decimal" autocomplete="off" class="cls-field field-input" data-field="soGio" data-type="number" data-min="0" value="${this.parseNum(c.soGio, 0)}" ${disabledAttr} />
+              </div>
             </div>
-            <div>
-              <label class="field-label">Hệ số lớp (công thức)</label>
-              <input type="text" class="field-input field-formula v1-heso-lop-display" value="${hslNum.toFixed(2)}" readonly disabled tabindex="-1" title="Tự động tính theo công thức HLOOKUP(Số SV, hs!$A$1:$I$2, 2, 1) — không chỉnh sửa thủ công" />
-            </div>
-            ${hsMonFieldHtml}
-            <div>
-              <label class="field-label">Giờ giảng dạy</label>
-              <input type="text" inputmode="decimal" autocomplete="off" class="cls-field field-input" data-field="soGio" data-type="number" data-min="0" value="${this.parseNum(c.soGio, 0)}" ${disabledAttr} />
-            </div>
-          </div>
-        `;
+          `;
+        }
       } else if (this.currentZone === "v2") {
         const dvtVal = this.normalizeV2Unit(c.donViTinh);
         const units = this.V2_UNITS.includes(dvtVal) ? this.V2_UNITS : [dvtVal, ...this.V2_UNITS];
@@ -1610,25 +1636,6 @@ window.DetailsModule = {
         const evalRule = specialRule && window.AppUtils
           ? window.AppUtils.evaluateSpecialCourseRule(specialRule, svThucTe, c.soGioDinhMuc || specialRule.vuotSoGio)
           : null;
-
-        const lockDvtForRule = Boolean(specialRule && !canEditFactor);
-        const lockSoLuongForRule = Boolean(specialRule && !canEditFactor && evalRule && evalRule.isAtOrAbove);
-        const dvtDisabledAttr = (disabledAttr || lockDvtForRule) ? "disabled" : "";
-        const slDisabledAttr = (disabledAttr || lockSoLuongForRule) ? "disabled" : "";
-
-        const v2HeSoFieldHtml = canEditFactor
-          ? `
-            <div>
-              <label class="field-label">Hệ số trung bình${c.factorOverrideApproved ? " 🔐" : ""}</label>
-              <input type="text" inputmode="decimal" autocomplete="off" class="cls-field field-input v2-heso-input" data-field="heSo" data-type="number" data-min="0.01" data-fallback="1" value="${this.parseNum(c.heSo, 1)}" ${disabledAttr} />
-            </div>
-          `
-          : `
-            <div>
-              <label class="field-label">Hệ số (chỉ QL sửa)</label>
-              <input type="text" class="field-input field-formula v2-heso-locked v2-heso-input" value="${this.parseNum(c.heSo, 1)}" readonly disabled tabindex="-1" title="Hệ số do Danh mục Học phần / Quy tắc Khoa quy định. Chỉ TBM/TK/PK/ADMIN mới được điều chỉnh." />
-            </div>
-          `;
 
         let specialBarHtml = "";
         if (specialRule && evalRule) {
@@ -1652,27 +1659,61 @@ window.DetailsModule = {
           `;
         }
 
-        rowInputsHtml = `
-          <div class="field-grid-4">
-            <div>
-              <label class="field-label">Số tín chỉ</label>
-              <input type="text" inputmode="numeric" autocomplete="off" class="cls-field field-input" data-field="soTinChi" data-type="number" data-int="1" data-min="0" value="${this.parseNum(c.soTinChi ?? c.soTC, 0)}" ${disabledAttr} />
+        if (canEditFactor) {
+          rowInputsHtml = `
+            <div class="field-grid-4">
+              <div>
+                <label class="field-label">Số tín chỉ</label>
+                <input type="text" inputmode="numeric" autocomplete="off" class="cls-field field-input" data-field="soTinChi" data-type="number" data-int="1" data-min="0" value="${this.parseNum(c.soTinChi ?? c.soTC, 0)}" ${disabledAttr} />
+              </div>
+              <div>
+                <label class="field-label">Đơn vị tính</label>
+                <select class="cls-field field-input v2-dvt-select" data-field="donViTinh" data-type="text" ${disabledAttr}>${unitOpts}</select>
+              </div>
+              <div>
+                <label class="field-label">Số lượng (${this.escapeHtml(dvtVal)})</label>
+                <input type="text" inputmode="decimal" autocomplete="off" class="cls-field field-input v2-soluong-input" data-field="soLuong" data-type="number" data-min="0" value="${this.parseNum(c.soLuong, 0)}" ${disabledAttr} />
+              </div>
+              <div>
+                <label class="field-label">Hệ số trung bình${c.factorOverrideApproved ? " 🔐" : ""}</label>
+                <input type="text" inputmode="decimal" autocomplete="off" class="cls-field field-input v2-heso-input" data-field="heSo" data-type="number" data-min="0.01" data-fallback="1" value="${this.parseNum(c.heSo, 1)}" ${disabledAttr} />
+              </div>
             </div>
-            <div>
-              <label class="field-label">Đơn vị tính</label>
-              <select class="cls-field field-input v2-dvt-select ${lockDvtForRule ? "field-formula" : ""}" data-field="donViTinh" data-type="text" ${dvtDisabledAttr}>${unitOpts}</select>
+            ${specialBarHtml}
+          `;
+        } else if (specialRule && evalRule) {
+          // GV thường + học phần đặc biệt theo ngưỡng SV: chỉ hiện Số tín chỉ & thanh Sĩ số thực tế (ẩn ĐVT, Số lượng bị khóa & Hệ số)
+          rowInputsHtml = `
+            <div class="field-grid-2">
+              <div>
+                <label class="field-label">Số tín chỉ</label>
+                <input type="text" inputmode="numeric" autocomplete="off" class="cls-field field-input" data-field="soTinChi" data-type="number" data-int="1" data-min="0" value="${this.parseNum(c.soTinChi ?? c.soTC, 0)}" ${disabledAttr} />
+              </div>
             </div>
-            <div>
-              <label class="field-label">Số lượng (${this.escapeHtml(dvtVal)})</label>
-              <input type="text" inputmode="decimal" autocomplete="off" class="cls-field field-input v2-soluong-input ${lockSoLuongForRule ? "field-formula" : ""}" data-field="soLuong" data-type="number" data-min="0" value="${this.parseNum(c.soLuong, 0)}" ${slDisabledAttr} />
+            ${specialBarHtml}
+          `;
+        } else {
+          // GV thường + Vùng 2 thường: chỉ hiện 3 trường sửa được (ẩn Hệ số chỉ QL sửa)
+          rowInputsHtml = `
+            <div class="field-grid-3">
+              <div>
+                <label class="field-label">Số tín chỉ</label>
+                <input type="text" inputmode="numeric" autocomplete="off" class="cls-field field-input" data-field="soTinChi" data-type="number" data-int="1" data-min="0" value="${this.parseNum(c.soTinChi ?? c.soTC, 0)}" ${disabledAttr} />
+              </div>
+              <div>
+                <label class="field-label">Đơn vị tính</label>
+                <select class="cls-field field-input v2-dvt-select" data-field="donViTinh" data-type="text" ${disabledAttr}>${unitOpts}</select>
+              </div>
+              <div>
+                <label class="field-label">Số lượng (${this.escapeHtml(dvtVal)})</label>
+                <input type="text" inputmode="decimal" autocomplete="off" class="cls-field field-input v2-soluong-input" data-field="soLuong" data-type="number" data-min="0" value="${this.parseNum(c.soLuong, 0)}" ${disabledAttr} />
+              </div>
             </div>
-            ${v2HeSoFieldHtml}
-          </div>
-          ${specialBarHtml}
-        `;
+          `;
+        }
       } else if (this.currentZone === "v3") {
         rowInputsHtml = `
-          <div class="field-grid-4">
+          <div class="${canEditFactor ? "field-grid-4" : "field-grid-3"}">
             <div>
               <label class="field-label">Khối lớp</label>
               <input type="text" class="cls-field field-input" data-field="khoiLop" data-type="text" value="${this.escapeHtml(c.khoiLop || "")}" ${disabledAttr} />
@@ -1685,15 +1726,17 @@ window.DetailsModule = {
               <label class="field-label">Số lượng (Bài)</label>
               <input type="text" inputmode="numeric" autocomplete="off" class="cls-field field-input" data-field="soLuong" data-type="number" data-int="1" data-min="0" value="${this.parseNum(c.soLuong, 0)}" ${disabledAttr} />
             </div>
-            <div>
-              <label class="field-label">Hệ số</label>
-              <input type="text" inputmode="decimal" autocomplete="off" class="cls-field field-input" data-field="heSo" data-type="number" data-min="0.01" data-fallback="0.04" value="${this.parseNum(c.heSo, 0.04)}" ${disabledAttr} />
-            </div>
+            ${canEditFactor ? `
+              <div>
+                <label class="field-label">Hệ số</label>
+                <input type="text" inputmode="decimal" autocomplete="off" class="cls-field field-input" data-field="heSo" data-type="number" data-min="0.01" data-fallback="0.04" value="${this.parseNum(c.heSo, 0.04)}" ${disabledAttr} />
+              </div>
+            ` : ""}
           </div>
         `;
       } else if (this.currentZone === "v4") {
         rowInputsHtml = `
-          <div class="field-grid-4">
+          <div class="${canEditFactor ? "field-grid-4" : "field-grid-3"}">
             <div>
               <label class="field-label">Khối lớp</label>
               <input type="text" class="cls-field field-input" data-field="khoiLop" data-type="text" value="${this.escapeHtml(c.khoiLop || "")}" ${disabledAttr} />
@@ -1706,10 +1749,12 @@ window.DetailsModule = {
               <label class="field-label">Số lượng (Đề)</label>
               <input type="text" inputmode="numeric" autocomplete="off" class="cls-field field-input" data-field="soDe" data-type="number" data-int="1" data-min="0" value="${this.parseNum(c.soDe, 0)}" ${disabledAttr} />
             </div>
-            <div>
-              <label class="field-label">Hệ số</label>
-              <input type="text" inputmode="decimal" autocomplete="off" class="cls-field field-input" data-field="heSo" data-type="number" data-min="0.05" data-fallback="0.8" value="${this.parseNum(c.heSo, 0.8)}" ${disabledAttr} />
-            </div>
+            ${canEditFactor ? `
+              <div>
+                <label class="field-label">Hệ số</label>
+                <input type="text" inputmode="decimal" autocomplete="off" class="cls-field field-input" data-field="heSo" data-type="number" data-min="0.05" data-fallback="0.8" value="${this.parseNum(c.heSo, 0.8)}" ${disabledAttr} />
+              </div>
+            ` : ""}
           </div>
         `;
       }
@@ -2103,6 +2148,8 @@ window.DetailsModule = {
   },
 
   async saveAllChanges() {
+    if (this._isSaving) return;
+
     if (this.isLocked || this.isMasterLocked || (window.TeachersModule && window.TeachersModule.globalIsMasterLocked)) {
       this.applyLockState({
         teacherInfo: this.currentTeacherInfo,
@@ -2118,42 +2165,10 @@ window.DetailsModule = {
       return;
     }
 
-    const btnSave = document.getElementById("btnSaveDetails");
-    if (btnSave) {
-      btnSave.disabled = true;
-      btnSave.textContent = "⏳ Đang kiểm tra khóa...";
-    }
+    this._isSaving = true;
+    this.setSaveButtonState(false);
 
     try {
-      // Xác minh trực tiếp trạng thái Khóa cá nhân & Master Lock mới nhất trên máy chủ trước khi ghi đè
-      const liveLock = await this.fetchLiveLockStatus(this.currentMaGV);
-      if (liveLock && liveLock.teacherInfo) {
-        this.currentTeacherInfo = liveLock.teacherInfo;
-      }
-      if (liveLock && (liveLock.masterLocked || liveLock.individualLocked)) {
-        this.applyLockState({
-          teacherInfo: this.currentTeacherInfo,
-          masterLocked: liveLock.masterLocked
-        });
-        this.hasUnsavedChanges = false;
-        this.renderCurrentZone();
-        if (window.TeachersModule && typeof window.TeachersModule.filterTeachers === "function") {
-          window.TeachersModule.filterTeachers();
-        }
-        window.AppUtils.toast(
-          liveLock.masterLocked
-            ? "🔒 Hệ thống vừa được bật MASTER LOCK — thao tác lưu đã bị chặn!"
-            : "🔒 Bảng kê này đã bị KHÓA CÁ NHÂN — thao tác lưu đã bị chặn!",
-          "error",
-          6000
-        );
-        return;
-      }
-
-      if (btnSave) {
-        btnSave.textContent = "⏳ Đang lưu...";
-      }
-
       const stripInternal = (obj) => {
         const clean = { ...obj };
         delete clean._edited;
@@ -2212,6 +2227,8 @@ window.DetailsModule = {
             .filter(Boolean)
         : [];
 
+      // Kiểm tra Khóa cá nhân & Master Lock được thực thi nguyên tử trực tiếp trên máy chủ (handleSaveTeacherDetails_)
+      // nên chỉ cần 1 lượt gọi HTTP duy nhất, giảm ~50-70% độ trễ lưu!
       const res = await window.GasApi.call("saveTeacherDetails", {
         maGV: this.currentMaGV,
         hoTen: this.currentHoTen,
@@ -2235,10 +2252,21 @@ window.DetailsModule = {
       });
 
       if (!res || !res.success) {
-        if (res && this.parseBool(res.isLocked)) {
-          this.applyLockState({ detailsRes: res, teacherInfo: this.currentTeacherInfo, masterLocked: this.isMasterLocked });
+        if (res && (this.parseBool(res.isLocked) || this.parseBool(res.isMasterLocked))) {
+          const isMaster = this.parseBool(res.isMasterLocked);
+          if (isMaster && window.TeachersModule && typeof window.TeachersModule.updateMasterLockUI === "function") {
+            window.TeachersModule.updateMasterLockUI(true);
+          }
+          if (this.currentTeacherInfo && !isMaster) {
+            this.currentTeacherInfo.isLocked = true;
+          }
+          this._isSaving = false;
+          this.applyLockState({ detailsRes: res, teacherInfo: this.currentTeacherInfo, masterLocked: isMaster || this.isMasterLocked });
           this.hasUnsavedChanges = false;
           this.renderCurrentZone();
+          if (window.TeachersModule && typeof window.TeachersModule.filterTeachers === "function") {
+            window.TeachersModule.filterTeachers();
+          }
         }
         throw new Error((res && res.message) || "Máy chủ từ chối lưu bảng kê!");
       }
@@ -2257,6 +2285,7 @@ window.DetailsModule = {
 
       this.hasUnsavedChanges = false;
       this.captureTkbSnapshot();
+      this._isSaving = false;
       this.setSaveButtonState(false);
 
       // Cập nhật ngay Tổng giờ quy chuẩn (cột Q DS_GV) trên giao diện từ giá trị thực tế backend trả về
@@ -2286,21 +2315,23 @@ window.DetailsModule = {
         ? ` • ⏳ ${pendingCount} lớp ngoài TKB đang chờ TBM/TK/PK/ADMIN duyệt`
         : "";
       const tkbNote = res.tkbSyncSummary ? ` • ${res.tkbSyncSummary}` : "";
+      const perfNote = res.perfMs ? ` (${(Number(res.perfMs) / 1000).toFixed(1)}s)` : "";
       const baseMsg = res.message || `Đã lưu bảng kê thành công (Tổng: ${effectiveHours.toFixed(2)} giờ QC)!`;
-      window.AppUtils.toast(`${baseMsg}${tkbNote}${pendingNote}`, pendingCount > 0 ? "warning" : "success", 6000);
+      window.AppUtils.toast(`${baseMsg}${tkbNote}${pendingNote}${perfNote}`, pendingCount > 0 ? "warning" : "success", 6000);
 
       this.renderCurrentZone();
 
+      // Làm mới danh sách nền (không chặn nút lưu hoặc giao diện modal)
       if (window.TeachersModule && typeof window.TeachersModule.reloadTeachersList === "function") {
-        await window.TeachersModule.reloadTeachersList();
+        window.TeachersModule.reloadTeachersList().catch(e => {
+          console.warn("⚠️ Làm mới danh sách GV nền sau khi lưu gặp lỗi:", e);
+        });
       }
     } catch (err) {
       console.error("❌ [LỖI LƯU BẢNG KÊ]:", err);
       window.AppUtils.toast("Lỗi khi lưu: " + err.message, "error", 5500);
-      if (!this.isLocked) {
-        this.setSaveButtonState(true);
-      }
     } finally {
+      this._isSaving = false;
       this.setSaveButtonState(this.hasUnsavedChanges);
     }
   }
