@@ -367,7 +367,17 @@ function detectEmptyRowRunsForPdf_(vals, disp, bounds) {
       ? bounds[spec.key]
       : { start: spec.fallbackStart, end: spec.fallbackEnd };
     const startR = Math.max(1, b.start);
-    const endR = Math.min(disp.length, b.end);
+    let endR = Math.min(disp.length, b.end);
+
+    // Mở rộng sát lên ngay trước dòng "TỔNG CỘNG:" thực tế (tránh sót dòng cuối như dòng 80 của Vùng 2 khi CONFIG lệch 1 dòng)
+    const maxProbe = Math.min(disp.length, endR + 5);
+    for (let probe = endR + 1; probe <= maxProbe; probe++) {
+      const pText = String((disp[probe - 1] && disp[probe - 1][0]) || "").trim().toUpperCase();
+      if (pText.indexOf("TỔNG") !== -1 || pText.indexOf("TONG") !== -1) {
+        endR = probe - 1;
+        break;
+      }
+    }
 
     for (let rowNum = startR; rowNum <= endR; rowNum++) {
       const rv = vals[rowNum - 1] || [];
@@ -381,7 +391,7 @@ function detectEmptyRowRunsForPdf_(vals, disp, bounds) {
     }
   }
 
-  // Vùng 8 (Hoạt động khoa học - NCKH): ẩn các dòng trống không có nội dung lẫn giờ quy chuẩn (thường dòng 4 trống)
+  // Vùng 8 (Hoạt động khoa học - NCKH): ẩn các dòng trống (hoặc nhãn mặc định "Hoạt động khác 2") không có giờ quy chuẩn
   const b8 = (bounds && bounds.VUNG_8 && bounds.VUNG_8.start > 0)
     ? bounds.VUNG_8
     : { start: 262, end: 265 };
@@ -393,8 +403,9 @@ function detectEmptyRowRunsForPdf_(vals, disp, bounds) {
     const colAText8 = String(rd8[0] || "").trim().toUpperCase();
     if (colAText8.indexOf("TỔNG") !== -1 || colAText8.indexOf("TONG") !== -1) continue;
     const content8 = String(rd8[1] || "").trim();
+    const isEmptyPlaceholder8 = !content8 || content8.toLowerCase() === "hoạt động khác 2";
     const qc8 = Math.abs(pdfParseSheetNum_(rv8[13])); // Cột N (index 13)
-    if (!content8 && qc8 <= 0.0001) {
+    if (isEmptyPlaceholder8 && qc8 <= 0.0001) {
       emptyRows.push(rowNum8);
     }
   }
