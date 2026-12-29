@@ -316,13 +316,13 @@ function resolveRequesterInfo_(wsDsGv, payload, sessionUser, preloadedDsVals) {
         if (!hoTen && dsVals[r][1]) hoTen = String(dsVals[r][1]).trim();
         const chucVu = String(dsVals[r][7] || "").trim().toUpperCase();   // Cột H
         const kyHieu = String(dsVals[r][15] || "").trim().toUpperCase();  // Cột P
-        const combined = (chucVu + " " + kyHieu).trim();
         if (!role) role = kyHieu || chucVu || "GV";
 
-        if (["ADMIN", "PDT", "PHÒNG ĐÀO TẠO", "SUPERADMIN"].some(k => combined.indexOf(k) !== -1)) {
+        const scope = resolveRoleScope_(kyHieu, chucVu, role);
+        if (scope === "ADMIN") {
           isAdmin = true;
           isManager = true;
-        } else if (["TBM", "TK", "PK", "PTK", "CNK", "PCNK", "TRƯỞNG BỘ MÔN", "TRƯỞNG KHOA", "PHÓ KHOA", "QUẢN LÝ"].some(k => combined.indexOf(k) !== -1)) {
+        } else if (scope !== "LECTURER") {
           isManager = true;
         }
         break;

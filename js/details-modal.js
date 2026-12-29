@@ -722,23 +722,21 @@ window.DetailsModule = {
     if (bodyEl) bodyEl.innerHTML = `<div class="loading-placeholder">⏳ Đang tải dữ liệu bảng kê...</div>`;
 
     try {
-      // Tải song song dữ liệu bảng kê + trạng thái khóa mới nhất + quy tắc hệ số đặc biệt theo sĩ số
-      const [rawRes, liveLock] = await Promise.all([
+      // getTeacherDetails từ backend đã trả kèm trạng thái isLocked, isIndividualLocked, isMasterLocked mới nhất
+      // -> chỉ gọi 1 request chính + nạp cache quy tắc đặc biệt (nếu chưa nạp), tránh bắn thừa 2 request đọc DS_GV!
+      const [rawRes] = await Promise.all([
         window.GasApi.call("getTeacherDetails", { maGV }),
-        this.fetchLiveLockStatus(maGV),
         this.ensureSpecialRulesLoaded()
       ]);
 
-      if (liveLock && liveLock.teacherInfo) {
-        this.currentTeacherInfo = liveLock.teacherInfo;
-      }
+      const globalMasterLocked = Boolean(window.TeachersModule && window.TeachersModule.globalIsMasterLocked);
 
       if (rawRes && rawRes.success === false) {
-        if (this.parseBool(rawRes.isLocked)) {
+        if (this.parseBool(rawRes.isLocked) || this.parseBool(rawRes.isMasterLocked)) {
           this.applyLockState({
             detailsRes: rawRes,
             teacherInfo: this.currentTeacherInfo,
-            masterLocked: liveLock ? liveLock.masterLocked : false
+            masterLocked: this.parseBool(rawRes.isMasterLocked) || globalMasterLocked
           });
           if (subEl) subEl.textContent = "🔒 Bảng kê hiện đang bị KHÓA";
           if (bodyEl) {
@@ -753,11 +751,15 @@ window.DetailsModule = {
         ? { ...rawRes, ...rawRes.data }
         : (rawRes || {});
 
-      // Gộp toàn bộ nguồn khóa: getTeacherDetails.isLocked + getAccessibleTeachers.isLocked + Master Lock (CONFIG!B24)
+      if (res.isMasterLocked !== undefined && window.TeachersModule && typeof window.TeachersModule.updateMasterLockUI === "function") {
+        window.TeachersModule.updateMasterLockUI(res.isMasterLocked);
+      }
+
+      // Gộp toàn bộ nguồn khóa: getTeacherDetails (CONFIG!B24 + CONFIG!O + DS_GV!Z) + cache toàn cục
       this.applyLockState({
         detailsRes: res,
         teacherInfo: this.currentTeacherInfo,
-        masterLocked: liveLock ? liveLock.masterLocked : Boolean(window.TeachersModule && window.TeachersModule.globalIsMasterLocked)
+        masterLocked: this.parseBool(res.isMasterLocked) || globalMasterLocked
       });
 
       const zones = res.zones || {};
@@ -789,7 +791,16 @@ window.DetailsModule = {
       console.error("❌ [LỖI TẢI BẢNG KÊ]:", err);
       if (subEl) subEl.textContent = "❌ Không thể tải dữ liệu bảng kê";
       if (bodyEl) {
-        bodyEl.innerHTML = `<div class="error-state-box">❌ Lỗi tải bảng kê: ${this.escapeHtml(err.message)}</div>`;
+        const safeMa = this.escapeHtml(maGV).replace(/'/g, "\\'");
+        const safeName = this.escapeHtml(this.currentHoTen).replace(/'/g, "\\'");
+        bodyEl.innerHTML = `
+          <div class="error-state-box">
+            <div style="margin-bottom:10px;">❌ Lỗi tải bảng kê: ${this.escapeHtml(err.message)}</div>
+            <button type="button" class="btn-primary btn-sm" onclick="window.DetailsModule.openDetailsModal('${safeMa}', '${safeName}')">
+              🔄 Thử lại ngay
+            </button>
+          </div>
+        `;
       }
     }
   },

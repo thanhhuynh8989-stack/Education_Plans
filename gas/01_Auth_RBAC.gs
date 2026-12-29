@@ -27,9 +27,8 @@ function loadAccountsFromSetDtu() {
   const lastCol = sheet.getLastColumn();
   if (lastRow < 2 || lastCol < 2) return [];
 
-  const values = sheet.getRange(1, 1, lastRow, lastCol).getDisplayValues();
   const rawValues = sheet.getRange(1, 1, lastRow, lastCol).getValues();
-  const headers = values[0].map(h => String(h || "").trim().toLowerCase());
+  const headers = rawValues[0].map(h => String(h || "").trim().toLowerCase());
 
   const findExactCol = (names, fallbackIdx) => {
     const idx = headers.findIndex(h => names.includes(h));
@@ -50,9 +49,9 @@ function loadAccountsFromSetDtu() {
   const colKhoaCaNhan  = findExactCol(["khóa", "khoa", "lock", "trạng thái khóa"], 25); // Cột Z (index 25)
 
   const users = [];
-  for (let i = 1; i < values.length; i++) {
-    const r = values[i];
-    const maGV = String(r[colMaGV] || "").trim();
+  for (let i = 1; i < rawValues.length; i++) {
+    const r = rawValues[i];
+    const maGV = String(r[colMaGV] === undefined || r[colMaGV] === null ? "" : r[colMaGV]).trim();
     if (!maGV) continue;
 
     const khoaVal = String(r[colKhoa] || "").trim() || (colDonVi !== -1 ? String(r[colDonVi] || "").trim() : "");
@@ -61,14 +60,18 @@ function loadAccountsFromSetDtu() {
     const rawStatUrl = colFileThongKe !== -1 ? String(r[colFileThongKe] || "").trim() : "";
     const idMatch = rawStatUrl.match(/[-\w]{25,}/);
     const trangThai = (colTrangThai !== -1 && colTrangThai < r.length) ? String(r[colTrangThai] || "").trim() : "";
-    const rawLockDs = (colKhoaCaNhan !== -1 && colKhoaCaNhan < rawValues[i].length) ? rawValues[i][colKhoaCaNhan] : "";
+    const rawLockDs = (colKhoaCaNhan !== -1 && colKhoaCaNhan < r.length) ? r[colKhoaCaNhan] : "";
     const isLockedDsGv = rawLockDs === true || ["TRUE", "LOCK", "LOCKED", "KHÓA", "KHOA", "ĐÃ KHÓA", "1"].includes(String(rawLockDs || "").trim().toUpperCase());
+    const rawHours = colTongGio !== -1 ? r[colTongGio] : 0;
+    const gioQuyChuan = (typeof parseSheetTotalNumber_ === "function")
+      ? parseSheetTotalNumber_(rawHours, 0)
+      : (Number(rawHours || 0) || 0);
 
     users.push({
       rowIndex: i + 1,
       maGV: maGV,
       hoTen: colHoTen !== -1 ? String(r[colHoTen] || maGV).trim() : maGV,
-      passwordRaw: colPass !== -1 ? String(r[colPass] || "").trim() : "",
+      passwordRaw: colPass !== -1 ? String(r[colPass] === undefined || r[colPass] === null ? "" : r[colPass]).trim() : "",
       role: kyHieuCV || chucVu || "GV",
       chucVu: chucVu,
       kyHieuCV: kyHieuCV,
@@ -76,7 +79,7 @@ function loadAccountsFromSetDtu() {
       boMon: colBoMon !== -1 ? String(r[colBoMon] || "").trim() : "",
       fileUrl: rawStatUrl,
       fileId: idMatch ? idMatch[0] : "",
-      gioQuyChuan: colTongGio !== -1 ? Number(rawValues[i][colTongGio] || 0) : 0,
+      gioQuyChuan: gioQuyChuan,
       trangThai: trangThai,
       isLockedDsGv: isLockedDsGv
     });
@@ -84,15 +87,47 @@ function loadAccountsFromSetDtu() {
   return users;
 }
 
+/**
+ * Phân cấp phạm vi quản lý chuẩn theo ký hiệu chức vụ / chức vụ:
+ * - ADMIN   : Quản trị viên / Phòng Đào tạo (toàn trường + cấu hình hệ thống)
+ * - SCHOOL  : Hiệu trưởng (HT), Phó Hiệu trưởng (PHT), Ban Giám hiệu (BGH), Giám đốc (toàn trường)
+ * - FACULTY : Trưởng khoa (TK), Phó khoa (PK / PTK), Chủ nhiệm khoa (CNK / PCNK) (trong Khoa)
+ * - DEPT    : Trưởng bộ môn (TBM), Phó bộ môn (PBM) (trong Bộ môn)
+ * - LECTURER: Giảng viên / Chuyên viên thường (chỉ cá nhân)
+ */
+function resolveRoleScope_(kyHieuCV, chucVu, role) {
+  const combined = (String(kyHieuCV || "") + " " + String(chucVu || "") + " " + String(role || "")).trim().toUpperCase();
+  const tokens = combined.split(/[^A-ZÀ-Ỹ0-9]+/).filter(Boolean);
+  const hasToken = (arr) => arr.some(t => tokens.indexOf(t) !== -1);
+  const hasPhrase = (arr) => arr.some(p => combined.indexOf(p) !== -1);
+
+  if (hasToken(["ADMIN", "SUPERADMIN", "PDT"]) || hasPhrase(["PHÒNG ĐÀO TẠO", "PHONG DAO TAO"])) {
+    return "ADMIN";
+  }
+  if (hasToken(["HT", "PHT", "BGH", "GD", "PGD"]) || hasPhrase(["HIỆU TRƯỞNG", "HIEU TRUONG", "PHÓ HIỆU TRƯỞNG", "BAN GIÁM HIỆU", "GIÁM ĐỐC", "PHÓ GIÁM ĐỐC"])) {
+    return "SCHOOL";
+  }
+  if (hasToken(["TK", "PK", "PTK", "CNK", "PCNK", "QTK"]) || hasPhrase(["TRƯỞNG KHOA", "TRUONG KHOA", "PHÓ KHOA", "PHO KHOA", "PHÓ TRƯỞNG KHOA", "CHỦ NHIỆM KHOA", "QUYỀN TRƯỞNG KHOA"])) {
+    return "FACULTY";
+  }
+  if (hasToken(["TBM", "PBM", "PTBM", "MANAGER"]) || hasPhrase(["TRƯỞNG BỘ MÔN", "TRUONG BO MON", "PHÓ BỘ MÔN", "PHO BO MON", "QUẢN LÝ", "QUAN LY"])) {
+    return "DEPT";
+  }
+  return "LECTURER";
+}
+
 function buildUserSessionPayload(acc) {
-  const combinedRole = (String(acc.kyHieuCV || "") + " " + String(acc.chucVu || "") + " " + String(acc.role || "")).toUpperCase();
-  const isAdmin = ["ADMIN", "PDT", "PHÒNG ĐÀO TẠO", "SUPERADMIN"].some(k => combinedRole.indexOf(k) !== -1);
-  const isManager = isAdmin || ["TBM", "TK", "PK", "PTK", "CNK", "PCNK", "TRƯỞNG BỘ MÔN", "PHÓ BỘ MÔN", "TRƯỞNG KHOA", "PHÓ KHOA", "QUYỀN TRƯỞNG", "GIÁM ĐỐC", "PHÓ GIÁM ĐỐC", "QUẢN LÝ"].some(k => combinedRole.indexOf(k) !== -1);
+  const roleScope = resolveRoleScope_(acc.kyHieuCV, acc.chucVu, acc.role);
+  const isAdmin = roleScope === "ADMIN";
+  const isManager = roleScope !== "LECTURER";
 
   return {
     maGV: acc.maGV,
     hoTen: acc.hoTen,
     role: acc.kyHieuCV || acc.chucVu || (isAdmin ? "ADMIN" : "GV"),
+    chucVu: acc.chucVu || "",
+    kyHieuCV: acc.kyHieuCV || "",
+    roleScope: roleScope,
     khoa: acc.khoa,
     boMon: acc.boMon,
     isAdmin: isAdmin,
