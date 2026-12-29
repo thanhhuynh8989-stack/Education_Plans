@@ -135,9 +135,172 @@ function resolvePersonalFileId_(dsRow, cfgEntry, fallbackUrl) {
 }
 
 /**
+ * Đọc toàn bộ tham số MASTER!CONFIG trong 1 lần gọi RPC duy nhất thay vì 13+ lần lẻ.
+ */
+function readMasterConfigSnapshot_(wsConfig) {
+  const snap = {
+    isMasterLocked: false,
+    targetCellAddr: "F273",
+    dsGvTotalColLetter: "Q",
+    zoneRows: [],
+    startHints: {},
+    teacherMap: {}
+  };
+  if (!wsConfig) return snap;
+  const lastRow = Math.max(wsConfig.getLastRow(), 25);
+  const lastCol = Math.max(wsConfig.getLastColumn(), 37);
+  const vals = wsConfig.getRange(1, 1, lastRow, lastCol).getValues();
+
+  // B24 (row 24, col 2 -> [23][1])
+  if (vals.length >= 24 && vals[23].length >= 2) {
+    snap.isMasterLocked = isTruthyLock_(vals[23][1]);
+  }
+  // AK2 (row 2, col 37 -> [1][36]), AK4 (row 4, col 37 -> [3][36])
+  if (vals.length >= 2 && vals[1].length >= 37 && vals[1][36]) {
+    snap.targetCellAddr = String(vals[1][36]).trim() || "F273";
+  }
+  if (vals.length >= 4 && vals[3].length >= 37 && vals[3][36]) {
+    snap.dsGvTotalColLetter = String(vals[3][36]).trim().toUpperCase() || "Q";
+  }
+  // E2:K11 (rows 1..10, cols 4..10)
+  for (let r = 1; r < Math.min(vals.length, 11); r++) {
+    snap.zoneRows.push(vals[r].slice(4, 11));
+  }
+  // AH2:AI10 (rows 1..9, cols 33..34)
+  for (let r = 1; r < Math.min(vals.length, 10); r++) {
+    const keyRaw = vals[r].length > 33 ? String(vals[r][33] || "").trim() : "";
+    const rowHint = vals[r].length > 34 ? Number(vals[r][34] || 0) : 0;
+    if (keyRaw && rowHint > 0) {
+      snap.startHints[toAsciiUpper_(keyRaw).replace(/\s+/g, "_")] = rowHint;
+    }
+  }
+  // M2:P... (rows 1..lastRow-1, cols 12..15)
+  for (let r = 1; r < vals.length; r++) {
+    const maRaw = vals[r].length > 12 ? vals[r][12] : "";
+    const norm = normalizeMaGV_(maRaw);
+    if (!norm) continue;
+    const rawLink = String(vals[r][13] || "").trim();
+    snap.teacherMap[norm] = {
+      rowIndex: r + 1,
+      fileUrl: rawLink,
+      fileId: extractSpreadsheetId_(rawLink),
+      isLocked: isTruthyLock_(vals[r][14]),
+      gioQuyChuan: parseSheetTotalNumber_(vals[r][15], 0)
+    };
+  }
+  return snap;
+}
+
+/**
+ * Đọc file cá nhân 1 lần duy nhất (1 getValues + 1 getFormulas) và xác định ranh giới tất cả các vùng trên RAM.
+ */
+function loadPersonalSheetSnapshot_(sheet, cfgSnap) {
+  const lastRow = Math.max(sheet.getLastRow(), 280);
+  const lastCol = Math.max(sheet.getLastColumn(), 16);
+  const fullRange = sheet.getRange(1, 1, lastRow, lastCol);
+  const vals = fullRange.getValues();
+  const formulas = fullRange.getFormulas();
+
+  const rules = {};
+  const zoneRows = (cfgSnap && cfgSnap.zoneRows) || [];
+  for (let i = 0; i < zoneRows.length; i++) {
+    const zCode = toAsciiUpper_(zoneRows[i][0]).replace(/\s+/g, "_");
+    if (!zCode) continue;
+    rules[zCode] = {
+      code: zCode,
+      startKey: toAsciiUpper_(zoneRows[i][1]),
+      startOffset: Number(zoneRows[i][2] || 0),
+      endKey: toAsciiUpper_(zoneRows[i][3]),
+      endOffset: Number(zoneRows[i][4] || 0),
+      scanCol1: letterToColumn_(zoneRows[i][5] || "A"),
+      fallbackStartRow: (cfgSnap && cfgSnap.startHints && cfgSnap.startHints[zCode]) || -1
+    };
+  }
+
+  const bounds = {};
+  const defaultLimits = { VUNG_1: 80, VUNG_2: 80, VUNG_3: 40, VUNG_4: 20 };
+  Object.keys(rules).forEach(zKey => {
+    const rule = rules[zKey];
+    const scanIdx = Math.max(0, rule.scanCol1 - 1);
+    let startRow = -1;
+    let endRow = -1;
+
+    for (let r = 0; r < vals.length; r++) {
+      let cellTxt = toAsciiUpper_(vals[r][scanIdx]);
+      if (!cellTxt) cellTxt = toAsciiUpper_(vals[r].slice(0, 4).join(" "));
+      if (rule.startKey && cellTxt.indexOf(rule.startKey) !== -1) {
+        startRow = (r + 1) + rule.startOffset;
+        break;
+      }
+    }
+    if (startRow === -1 && rule.fallbackStartRow > 0) {
+      startRow = rule.fallbackStartRow;
+    }
+    if (startRow > 0) {
+      for (let rr = startRow - 1; rr < vals.length; rr++) {
+        let eTxt = toAsciiUpper_(vals[rr][scanIdx]);
+        if (!eTxt) eTxt = toAsciiUpper_(vals[rr].slice(0, 5).join(" "));
+        if (rule.endKey && eTxt.indexOf(rule.endKey) !== -1) {
+          endRow = (rr + 1) + rule.endOffset;
+          break;
+        }
+      }
+      if (endRow === -1) {
+        endRow = defaultLimits[zKey] ? (startRow + defaultLimits[zKey] - 1) : startRow;
+      }
+    }
+    bounds[zKey] = {
+      startRow: startRow,
+      endRow: endRow,
+      maxRows: (startRow > 0 && endRow >= startRow) ? (endRow - startRow + 1) : 0
+    };
+  });
+
+  return { lastRow, lastCol, vals, formulas, bounds };
+}
+
+function readExistingV1ToV4FromSnapshot_(sheetSnap) {
+  const out = { v1: [], v2: [], v3: [], v4: [] };
+  const mapZones = [
+    { zKey: "VUNG_1", outKey: "v1" },
+    { zKey: "VUNG_2", outKey: "v2" },
+    { zKey: "VUNG_3", outKey: "v3" },
+    { zKey: "VUNG_4", outKey: "v4" }
+  ];
+  mapZones.forEach(({ zKey, outKey }) => {
+    const b = sheetSnap && sheetSnap.bounds && sheetSnap.bounds[zKey];
+    if (!b || b.startRow <= 0 || b.maxRows <= 0) return;
+    for (let i = 0; i < b.maxRows; i++) {
+      const r = sheetSnap.vals[b.startRow - 1 + i];
+      if (!r) continue;
+      const maChu = String(r[1] || "").trim().toUpperCase();
+      const maSo = String(r[2] || "").trim();
+      if (!maChu && !maSo) continue;
+      const base = {
+        maChu,
+        maSo,
+        khoiLop: String(r[5] || "").trim(),
+        loaiLop: String(r[6] || "").trim().toUpperCase(),
+        hocKy: normalizeSemesterValue_(r[7])
+      };
+      if (outKey === "v1") {
+        out.v1.push({ ...base, soSV: parseInputDecimal_(r[8], 0), heSoMon: parseInputDecimal_(r[10], 1), soGio: parseInputDecimal_(r[11], 0) });
+      } else if (outKey === "v2") {
+        out.v2.push({ ...base, soTinChi: parseInputDecimal_(r[8], 0), donViTinh: String(r[9] || "SV").trim(), soLuong: parseInputDecimal_(r[10], 0), heSo: parseInputDecimal_(r[11], 1) });
+      } else if (outKey === "v3") {
+        out.v3.push({ ...base, lanThi: String(r[8] || "1").trim(), soLuong: parseInputDecimal_(r[10], 0) });
+      } else if (outKey === "v4") {
+        out.v4.push({ ...base, lanThi: String(r[8] || "1").trim(), soDe: parseInputDecimal_(r[10], 0) });
+      }
+    }
+  });
+  return out;
+}
+
+/**
  * Xác định quyền Quản lý (TBM, TK, PK, ADMIN) trực tiếp từ DS_GV hoặc sessionUser (không tin hoàn toàn client!)
  */
-function resolveRequesterInfo_(wsDsGv, payload, sessionUser) {
+function resolveRequesterInfo_(wsDsGv, payload, sessionUser, preloadedDsVals) {
   const maGV = String((sessionUser && sessionUser.maGV) || payload.requesterMaGV || payload.maGV || "").trim();
   const maNorm = normalizeMaGV_(maGV);
   let role = String((sessionUser && sessionUser.role) || payload.requesterRole || "").trim();
@@ -146,8 +309,8 @@ function resolveRequesterInfo_(wsDsGv, payload, sessionUser) {
   let isManager = Boolean((sessionUser && sessionUser.isManager) || payload.isManager || isAdmin);
 
   // Xác minh lại trực tiếp từ DS_GV (Cột H: CHỨC VỤ, Cột P: Ký hiệu chức vụ)
-  if (wsDsGv && maNorm) {
-    const dsVals = wsDsGv.getDataRange().getValues();
+  if ((preloadedDsVals || wsDsGv) && maNorm) {
+    const dsVals = preloadedDsVals || wsDsGv.getDataRange().getValues();
     for (let r = 1; r < dsVals.length; r++) {
       if (dsVals[r][0] && normalizeMaGV_(dsVals[r][0]) === maNorm) {
         if (!hoTen && dsVals[r][1]) hoTen = String(dsVals[r][1]).trim();
@@ -546,8 +709,15 @@ function handleSaveSpecialCourseRules_(payload, sessionUser) {
 // ----------------------------------------------------------------------------
 
 function handleSaveTeacherDetails_(payload, sessionUser) {
+  const tStart = Date.now();
   const lock = LockService.getScriptLock();
-  lock.waitLock(25000);
+  if (!lock.tryLock(15000)) {
+    return {
+      success: false,
+      busy: true,
+      message: "Hệ thống đang bận lưu dữ liệu của giảng viên khác. Vui lòng thử bấm CẬP NHẬT lại sau vài giây!"
+    };
+  }
 
   try {
     const maGV_Raw = String(payload.maGV || "").trim();
@@ -559,13 +729,13 @@ function handleSaveTeacherDetails_(payload, sessionUser) {
     const ssDsGv = SpreadsheetApp.openById(APP_CFG.SET_DTU_SPREADSHEET_ID);
     const wsDsGv = ssDsGv.getSheetByName("DS_GV") || ssDsGv.getSheets()[0];
 
-    const reqInfo = resolveRequesterInfo_(wsDsGv, payload, sessionUser);
-
-    // 1. KIỂM TRA MASTER LOCK (CONFIG!B24) & KHÓA CÁ NHÂN (MASTER!CONFIG cột O + DS_GV cột Z)
-    const isMasterLocked = isTruthyLock_(wsConfig ? wsConfig.getRange("B24").getValue() : "");
-    const cfgTeacherMap = getMasterConfigTeacherMap_(wsConfig);
-    const cfgEntry = cfgTeacherMap[maGV_Norm] || null;
+    // 1. Đọc 1 lần duy nhất CONFIG & DS_GV vào RAM (thay vì 15+ lần RPC lẻ!)
+    const cfgSnap = readMasterConfigSnapshot_(wsConfig);
     const dsData = wsDsGv.getDataRange().getValues();
+    const reqInfo = resolveRequesterInfo_(wsDsGv, payload, sessionUser, dsData);
+
+    const isMasterLocked = cfgSnap.isMasterLocked;
+    const cfgEntry = cfgSnap.teacherMap[maGV_Norm] || null;
     let teacherRowIdx = -1;
     let teacherName = String(payload.hoTen || "").trim();
     let personalFileId = "";
@@ -591,25 +761,44 @@ function handleSaveTeacherDetails_(payload, sessionUser) {
 
     if (!personalFileId) return { success: false, message: "GV chưa có link/ID file cá nhân (Cột T / Cột I trên DS_GV)." };
 
-    // 2. KIỂM SOÁT HỆ SỐ MÔN PHÍA SERVER (PHƯƠNG ÁN B) & QUY TẮC ĐẶC BIỆT THEO SĨ SỐ
+    // 2. Đọc file cá nhân 1 lần duy nhất (1 getValues + 1 getFormulas)
     const zones = payload.zones || { v1: payload.classes || [] };
     const personalSs = SpreadsheetApp.openById(personalFileId);
     const personalSheet = findPersonalReportSheet_(personalSs, teacherName, maGV_Raw);
     if (!personalSheet) return { success: false, message: "Không tìm thấy sheet bảng kê hiển thị trong file cá nhân!" };
 
-    const specialRulesMap = buildSpecialRulesMap_(ssMaster);
-    const dmhpFactorMap = buildDmhpFactorMap_(ssMaster);
-    const existingZonesBeforeSave = readExistingV1ToV4_(personalSheet, wsConfig);
-    sanitizeZonesCourseFactors_(zones, existingZonesBeforeSave, specialRulesMap, dmhpFactorMap, reqInfo);
+    const sheetSnap = loadPersonalSheetSnapshot_(personalSheet, cfgSnap);
 
-    // 2B. GHI DỮ LIỆU VÙNG 1–6 VÀO FILE CÁ NHÂN (BẢO TOÀN 100% CÔNG THỨC, GHI KIỂU NUMBER)
-    writeZonesToPersonalSheet_(personalSheet, wsConfig, zones);
+    // 2A. Kiểm soát hệ số môn phía server (Phương án B) & quy tắc đặc biệt theo sĩ số
+    // Chỉ nạp DM_HOC_PHAN (hàng nghìn dòng) khi GV thường thêm lớp mới chưa có trên file cá nhân!
+    const hasSpecialRulesSheet = Boolean(ssMaster.getSheetByName(SPECIAL_RULES_SHEET_NAME_));
+    const specialRulesMap = (hasSpecialRulesSheet || (zones.v2 && zones.v2.length > 0))
+      ? buildSpecialRulesMap_(ssMaster)
+      : {};
 
-    // 3. BẮT BUỘC FLUSH TRƯỚC KHI ĐỌC F273 -> GHI CỘT Q (DS_GV) & CỘT P (MASTER!CONFIG)
-    SpreadsheetApp.flush();
-    const liveTotalHours = syncTotalHoursToDsGv_(personalSheet, wsConfig, wsDsGv, teacherRowIdx, payload.totalQuyChuan, maGV_Raw);
+    if (!reqInfo.canEditCourseFactor) {
+      const existingZonesBeforeSave = readExistingV1ToV4FromSnapshot_(sheetSnap);
+      const exKeySet = {};
+      (existingZonesBeforeSave.v1 || []).forEach(r => { exKeySet["v1|" + makeTkbClassKey_(r.hocKy, r.maChu, r.maSo, r.khoiLop, r.loaiLop)] = true; });
+      (existingZonesBeforeSave.v2 || []).forEach(r => { exKeySet["v2|" + makeTkbClassKey_(r.hocKy, r.maChu, r.maSo, r.khoiLop, r.loaiLop)] = true; });
 
-    // 4. ĐỒNG BỘ V1 & V2 LÊN MASTER!TKB (CÓ RBAC DUYỆT LỚP NGOÀI TKB + BẢO VỆ HỆ SỐ + GHI LOG USER CỘT AK)
+      const needDmhp =
+        (zones.v1 || []).some(it => !exKeySet["v1|" + makeTkbClassKey_(it.hocKy, it.maChu, it.maSo, it.khoiLop, it.loaiLop)]) ||
+        (zones.v2 || []).some(it => !exKeySet["v2|" + makeTkbClassKey_(it.hocKy, it.maChu, it.maSo, it.khoiLop, it.loaiLop)]);
+      const dmhpFactorMap = needDmhp ? buildDmhpFactorMap_(ssMaster) : null;
+      sanitizeZonesCourseFactors_(zones, existingZonesBeforeSave, specialRulesMap, dmhpFactorMap, reqInfo);
+    }
+
+    // 2B. Ghi chỉ các cột nhập liệu KHÔNG có công thức & chỉ ghi khối cột có thay đổi (nhanh gấp 5-10 lần, không bao giờ làm hỏng công thức!)
+    const writeStats = writeZonesToPersonalSheet_(personalSheet, wsConfig, zones, sheetSnap);
+
+    // 3. Flush để Google Sheets tính lại F273 -> ghi cột Q (DS_GV) & cột P (MASTER!CONFIG)
+    if (writeStats && writeStats.writtenBlocks > 0) {
+      SpreadsheetApp.flush();
+    }
+    const liveTotalHours = syncTotalHoursToDsGv_(personalSheet, wsConfig, wsDsGv, teacherRowIdx, payload.totalQuyChuan, maGV_Raw, cfgSnap);
+
+    // 4. Đồng bộ V1 & V2 lên MASTER!TKB (tối ưu chỉ ghi dòng thực sự thay đổi, gom chèn mới 1 lệnh)
     let tkbResult = { added: 0, updated: 0, claimed: 0, unassigned: 0, pendingApprovalClasses: [] };
     if (payload.syncToTkb !== false) {
       const approvedKeys = reqInfo.canApproveNonTkb && Array.isArray(payload.approvedNonTkbKeys)
@@ -635,6 +824,7 @@ function handleSaveTeacherDetails_(payload, sessionUser) {
     const tkbSummary =
       `TKB: +${tkbResult.added} duyệt mới, ${tkbResult.claimed} nhận lại, ${tkbResult.updated} cập nhật, ${tkbResult.unassigned} gỡ phân công` +
       (pendingCount > 0 ? `, ${pendingCount} lớp ngoài TKB chờ QL duyệt` : "");
+    const perfMs = Date.now() - tStart;
 
     return {
       success: true,
@@ -645,128 +835,231 @@ function handleSaveTeacherDetails_(payload, sessionUser) {
       pendingApprovalCount: pendingCount,
       pendingApprovalClasses: tkbResult.pendingApprovalClasses,
       tkbSyncResult: tkbResult,
-      tkbSyncSummary: tkbSummary
+      tkbSyncSummary: tkbSummary,
+      perfMs: perfMs,
+      writtenBlocks: writeStats ? writeStats.writtenBlocks : 0
     };
   } catch (err) {
-    return { success: false, message: "Lỗi khi lưu bảng kê: " + err.toString() };
+    return { success: false, message: "Lỗi khi lưu bảng kê: " + err.toString(), perfMs: Date.now() - tStart };
   } finally {
     lock.releaseLock();
   }
 }
 
-function writeZonesToPersonalSheet_(sheet, wsConfig, zones) {
+/**
+ * So sánh 2 giá trị ô để tránh ghi đè vô ích khi khối dữ liệu không hề thay đổi.
+ */
+function cellValuesEqual_(a, b) {
+  if (a === b) return true;
+  if ((a === "" || a === null || a === undefined) && (b === "" || b === null || b === undefined)) return true;
+  if (typeof a === "number" && typeof b === "number") return Math.abs(a - b) < 1e-6;
+  return String(a === null || a === undefined ? "" : a) === String(b === null || b === undefined ? "" : b);
+}
+
+/**
+ * Ghi Vùng 1–6 vào file cá nhân theo kiến trúc siêu tốc & an toàn công thức:
+ * - TUYỆT ĐỐI không chạm các cột chứa công thức (D, E, J-V1, L-V3/V4, M..O)
+ * - Gom các cột liền kề không công thức thành từng khối `setValues`
+ * - Bỏ qua các khối không có thay đổi so với snapshot hiện tại để giảm tối đa độ trễ flush!
+ */
+function writeZonesToPersonalSheet_(sheet, wsConfig, zones, preloadedSnap) {
+  const cfgSnap = preloadedSnap ? null : readMasterConfigSnapshot_(wsConfig);
+  const snap = preloadedSnap || loadPersonalSheetSnapshot_(sheet, cfgSnap);
+  let writtenBlocks = 0;
+
   const zoneDefs = [
-    { key: "v1", editableCols: [2, 3, 6, 7, 8, 9, 11, 12] },        // Bỏ qua D, E, J (HLOOKUP), M, N, O
-    { key: "v2", editableCols: [2, 3, 6, 7, 8, 9, 10, 11, 12] },
-    { key: "v3", editableCols: [2, 3, 6, 7, 8, 11] },               // Giữ công thức I, J, L, M, N, O
-    { key: "v4", editableCols: [2, 3, 6, 7, 8, 11] }                // Giữ công thức I, J, L, M, N, O
+    { zKey: "VUNG_1", key: "v1", editableCols: [2, 3, 6, 7, 8, 9, 11, 12] },        // B:C, F:I, K:L (bỏ qua D, E, J, M:O)
+    { zKey: "VUNG_2", key: "v2", editableCols: [2, 3, 6, 7, 8, 9, 10, 11, 12] },    // B:C, F:L (bỏ qua D, E, M:O)
+    { zKey: "VUNG_3", key: "v3", editableCols: [2, 3, 6, 7, 8, 9, 11] },            // B:C, F:I, K (cột có công thức tự bỏ qua)
+    { zKey: "VUNG_4", key: "v4", editableCols: [2, 3, 6, 7, 8, 9, 11] }             // B:C, F:I, K (cột có công thức tự bỏ qua)
   ];
 
-  const START_COL = 2; // Cột B
-  const NUM_COLS = 14; // Cột B -> O
-
-  for (let z = 0; z < 4; z++) {
+  for (let z = 0; z < zoneDefs.length; z++) {
     const def = zoneDefs[z];
-    if (zones[def.key] === undefined) continue; // Không đụng vào vùng không được truyền
+    if (zones[def.key] === undefined) continue;
     const items = Array.isArray(zones[def.key]) ? zones[def.key] : [];
-    const bounds = parseZoneBounds_(sheet, wsConfig, z);
-    if (!bounds || bounds.maxRows <= 0) continue;
+    const b = snap.bounds[def.zKey];
+    if (!b || b.startRow <= 0 || b.maxRows <= 0) continue;
 
-    const range = sheet.getRange(bounds.startRow, START_COL, bounds.maxRows, NUM_COLS);
-    const values = range.getValues();
-    const formulas = range.getFormulas();
-
-    for (let r = 0; r < bounds.maxRows; r++) {
-      for (let c = 0; c < NUM_COLS; c++) {
-        if (formulas[r][c]) values[r][c] = formulas[r][c];
+    // Lọc các cột thực sự KHÔNG có công thức trên vùng dữ liệu này (kiểm tra trên RAM từ snap.formulas)
+    const safeCols = def.editableCols.filter(col1 => {
+      const cIdx = col1 - 1;
+      for (let r = 0; r < b.maxRows; r++) {
+        const fRow = snap.formulas[b.startRow - 1 + r];
+        if (fRow && fRow[cIdx] && String(fRow[cIdx]).trim().indexOf("=") === 0) {
+          return false;
+        }
       }
-      def.editableCols.forEach(col1 => {
-        const c = col1 - START_COL;
-        if (!formulas[r][c]) values[r][c] = "";
-      });
-    }
+      return true;
+    });
+    if (safeCols.length === 0) continue;
 
-    const count = Math.min(items.length, bounds.maxRows);
+    // Xây dữ liệu mới cho từng cột được phép ghi
+    const colDataMap = {};
+    safeCols.forEach(c1 => { colDataMap[c1] = new Array(b.maxRows).fill(""); });
+
+    const count = Math.min(items.length, b.maxRows);
     for (let r = 0; r < count; r++) {
       const it = items[r] || {};
-      const setIfNoFormula = (col1, val) => {
-        const c = col1 - START_COL;
-        if (c >= 0 && c < NUM_COLS && !formulas[r][c]) values[r][c] = val;
+      const setVal = (col1, val) => {
+        if (colDataMap[col1] !== undefined) colDataMap[col1][r] = val;
       };
       const maSoRaw = String(it.maSo || "").trim();
       const maSoVal = /^\d+$/.test(maSoRaw) ? Number(maSoRaw) : maSoRaw;
 
-      setIfNoFormula(2, String(it.maChu || "").trim().toUpperCase());
-      setIfNoFormula(3, maSoVal);
-      setIfNoFormula(6, String(it.khoiLop || "").trim());
-      setIfNoFormula(7, String(it.loaiLop || "").trim().toUpperCase());
-      setIfNoFormula(8, normalizeSemesterValue_(it.hocKy));
+      setVal(2, String(it.maChu || "").trim().toUpperCase());
+      setVal(3, maSoVal);
+      setVal(6, String(it.khoiLop || "").trim());
+      setVal(7, String(it.loaiLop || "").trim().toUpperCase());
+      setVal(8, normalizeSemesterValue_(it.hocKy));
 
       if (def.key === "v1") {
-        setIfNoFormula(9, Math.round(parseInputDecimal_(it.soSV, 0)));
-        setIfNoFormula(11, parseInputDecimal_(it.heSoMon, 1));
-        setIfNoFormula(12, parseInputDecimal_(it.soGio, 0));
+        setVal(9, Math.round(parseInputDecimal_(it.soSV, 0)));
+        setVal(11, parseInputDecimal_(it.heSoMon, 1));
+        setVal(12, parseInputDecimal_(it.soGio, 0));
       } else if (def.key === "v2") {
-        setIfNoFormula(9, Math.round(parseInputDecimal_(it.soTinChi ?? it.soTC, 0)));
-        setIfNoFormula(10, String(it.donViTinh || "SV").trim());
-        setIfNoFormula(11, parseInputDecimal_(it.soLuong ?? it.soSV, 0));
-        setIfNoFormula(12, parseInputDecimal_(it.heSo, 1));
+        setVal(9, Math.round(parseInputDecimal_(it.soTinChi ?? it.soTC, 0)));
+        setVal(10, String(it.donViTinh || "SV").trim());
+        setVal(11, parseInputDecimal_(it.soLuong ?? it.soSV, 0));
+        setVal(12, parseInputDecimal_(it.heSo, 1));
       } else if (def.key === "v3") {
-        setIfNoFormula(11, Math.round(parseInputDecimal_(it.soLuong ?? it.soBaiCham, 0)));
+        setVal(9, String(it.lanThi || "1").trim());
+        setVal(11, Math.round(parseInputDecimal_(it.soLuong ?? it.soBaiCham, 0)));
       } else if (def.key === "v4") {
-        setIfNoFormula(11, Math.round(parseInputDecimal_(it.soDe ?? it.soLuong, 0)));
+        setVal(9, String(it.lanThi || "1").trim());
+        setVal(11, Math.round(parseInputDecimal_(it.soDe ?? it.soLuong, 0)));
       }
     }
-    range.setValues(values);
+
+    // Gom các cột liền kề thành khối (vd: [2,3], [6,7,8,9], [11,12]) và CHỈ ghi nếu có sự khác biệt
+    const runs = [];
+    let curRun = [safeCols[0]];
+    for (let i = 1; i < safeCols.length; i++) {
+      if (safeCols[i] === safeCols[i - 1] + 1) {
+        curRun.push(safeCols[i]);
+      } else {
+        runs.push(curRun);
+        curRun = [safeCols[i]];
+      }
+    }
+    runs.push(curRun);
+
+    runs.forEach(runCols => {
+      const startCol1 = runCols[0];
+      const numCols = runCols.length;
+      const matrix = [];
+      let blockChanged = false;
+      for (let r = 0; r < b.maxRows; r++) {
+        const oldRow = snap.vals[b.startRow - 1 + r] || [];
+        const newRow = [];
+        for (let k = 0; k < numCols; k++) {
+          const col1 = runCols[k];
+          const v = colDataMap[col1][r];
+          newRow.push(v);
+          if (!blockChanged && !cellValuesEqual_(oldRow[col1 - 1], v)) {
+            blockChanged = true;
+          }
+        }
+        matrix.push(newRow);
+      }
+      if (blockChanged) {
+        sheet.getRange(b.startRow, startCol1, b.maxRows, numCols).setValues(matrix);
+        writtenBlocks++;
+      }
+    });
   }
 
-  // Vùng 5 (Coi thi - 252, Sinh hoạt - 255, CVHT - 258)
+  // Vùng 5 (Coi thi - 252, Sinh hoạt - 255, CVHT - 258) — kiểm tra từ snap trên RAM, chỉ ghi khi thay đổi!
   if (Array.isArray(zones.v5)) {
-    const allVals = sheet.getDataRange().getValues();
     const findRow = (kw) => {
-      for (let i = 0; i < allVals.length; i++) {
-        if (allVals[i][0] && String(allVals[i][0]).toLowerCase().indexOf(kw) !== -1) return i + 1;
+      for (let i = 0; i < snap.vals.length; i++) {
+        if (snap.vals[i][0] && String(snap.vals[i][0]).toLowerCase().indexOf(kw) !== -1) return i + 1;
       }
       return -1;
     };
     [
-      { kw: "coi thi", fallback: 252, summer: true },
-      { kw: "sinh hoạt", fallback: 255, summer: false },
-      { kw: "cố vấn", fallback: 258, summer: false }
+      { kw: "coi thi", zKey: "VUNG_5", fallback: 252, summer: true },
+      { kw: "sinh hoạt", zKey: "VUNG_6", fallback: 255, summer: false },
+      { kw: "cố vấn", zKey: "VUNG_7", fallback: 258, summer: false }
     ].forEach((m, idx) => {
       const it = zones.v5[idx];
       if (!it) return;
+      const bHint = snap.bounds[m.zKey];
       const hRow = findRow(m.kw);
-      const tRow = hRow !== -1 ? hRow + 1 : m.fallback;
-      const writeNum = (col1, v) => {
-        const cell = sheet.getRange(tRow, col1);
-        if (!cell.getFormula()) cell.setValue(parseInputDecimal_(v, 0));
-      };
-      writeNum(13, it.hocKy1);
-      writeNum(14, it.hocKy2);
-      if (m.summer) writeNum(15, it.hocKyHe);
-    });
-  }
+      const tRow = (bHint && bHint.startRow > 0) ? bHint.startRow : (hRow !== -1 ? hRow + 1 : m.fallback);
+      const numCols = m.summer ? 3 : 2;
+      const oldRow = snap.vals[tRow - 1] || [];
+      const fRow = snap.formulas[tRow - 1] || [];
+      const rowVals = [
+        parseInputDecimal_(it.hocKy1, 0),
+        parseInputDecimal_(it.hocKy2, 0)
+      ];
+      if (m.summer) rowVals.push(parseInputDecimal_(it.hocKyHe, 0));
 
-  // Vùng 6 / NCKH (Cột N các dòng 262..265)
-  if (Array.isArray(zones.v6)) {
-    const fallbackRows = [262, 263, 264, 265];
-    zones.v6.forEach((it, idx) => {
-      if (!it || idx >= fallbackRows.length) return;
-      const tRow = Number(it.rowNum) || fallbackRows[idx];
-      const cellN = sheet.getRange(tRow, 14);
-      if (!cellN.getFormula()) cellN.setValue(parseInputDecimal_(it.cotN ?? it.quyChuan, 0));
-      if (idx >= 2 && it.tenMon) {
-        const cellB = sheet.getRange(tRow, 2);
-        if (!cellB.getFormula()) cellB.setValue(String(it.tenMon).trim());
+      let hasFormula = false;
+      let changed = false;
+      for (let k = 0; k < numCols; k++) {
+        if (fRow[12 + k] && String(fRow[12 + k]).trim().indexOf("=") === 0) hasFormula = true;
+        if (!cellValuesEqual_(oldRow[12 + k], rowVals[k])) changed = true;
+      }
+      if (!hasFormula && changed) {
+        sheet.getRange(tRow, 13, 1, numCols).setValues([rowVals]);
+        writtenBlocks++;
       }
     });
   }
+
+  // Vùng 6 / NCKH (Cột N các dòng 262..265 & tên dòng 264..265 cột B) — gom thành 1–2 khối `setValues`
+  if (Array.isArray(zones.v6) && zones.v6.length > 0) {
+    const bSci = snap.bounds.VUNG_8;
+    const sciStart = (bSci && bSci.startRow > 0) ? bSci.startRow : (Number(zones.v6[0] && zones.v6[0].rowNum) || 262);
+    const colNMatrix = [];
+    let colNChanged = false;
+    let colNHasFormula = false;
+    for (let j = 0; j < 4; j++) {
+      const it = zones.v6[j] || {};
+      const tRow = sciStart + j;
+      const v = parseInputDecimal_(it.cotN ?? it.quyChuan, 0);
+      colNMatrix.push([v]);
+      const oldRow = snap.vals[tRow - 1] || [];
+      const fRow = snap.formulas[tRow - 1] || [];
+      if (fRow[13] && String(fRow[13]).trim().indexOf("=") === 0) colNHasFormula = true;
+      if (!cellValuesEqual_(oldRow[13], v)) colNChanged = true;
+    }
+    if (!colNHasFormula && colNChanged) {
+      sheet.getRange(sciStart, 14, 4, 1).setValues(colNMatrix);
+      writtenBlocks++;
+    }
+
+    const titleMatrix = [];
+    let titleChanged = false;
+    let titleHasFormula = false;
+    for (let j = 2; j < 4; j++) {
+      const it = zones.v6[j] || {};
+      const tRow = sciStart + j;
+      const oldRow = snap.vals[tRow - 1] || [];
+      const fRow = snap.formulas[tRow - 1] || [];
+      const txt = it.tenMon !== undefined ? String(it.tenMon).trim() : String(oldRow[1] || "").trim();
+      titleMatrix.push([txt]);
+      if (fRow[1] && String(fRow[1]).trim().indexOf("=") === 0) titleHasFormula = true;
+      if (!cellValuesEqual_(oldRow[1], txt)) titleChanged = true;
+    }
+    if (!titleHasFormula && titleChanged) {
+      sheet.getRange(sciStart + 2, 2, 2, 1).setValues(titleMatrix);
+      writtenBlocks++;
+    }
+  }
+
+  return { writtenBlocks: writtenBlocks };
 }
 
-function syncTotalHoursToDsGv_(personalSheet, wsConfig, wsDsGv, teacherRowIdx, clientFallbackTotal, maGVOpt) {
-  const targetCellAddr = String((wsConfig && wsConfig.getRange("AK2").getValue()) || "F273").trim();
-  const colLetter = String((wsConfig && wsConfig.getRange("AK4").getValue()) || "Q").trim().toUpperCase();
+function syncTotalHoursToDsGv_(personalSheet, wsConfig, wsDsGv, teacherRowIdx, clientFallbackTotal, maGVOpt, preloadedCfgSnap) {
+  const targetCellAddr = preloadedCfgSnap
+    ? preloadedCfgSnap.targetCellAddr
+    : String((wsConfig && wsConfig.getRange("AK2").getValue()) || "F273").trim();
+  const colLetter = preloadedCfgSnap
+    ? preloadedCfgSnap.dsGvTotalColLetter
+    : String((wsConfig && wsConfig.getRange("AK4").getValue()) || "Q").trim().toUpperCase();
   const colIdx = letterToColumn_(colLetter);
 
   let rawVal = personalSheet.getRange(targetCellAddr).getValue();
@@ -789,14 +1082,21 @@ function syncTotalHoursToDsGv_(personalSheet, wsConfig, wsDsGv, teacherRowIdx, c
   }
 
   // Đồng bộ kèm cột P (cột 16) trên MASTER!CONFIG nếu có dòng tương ứng của GV
-  if (wsConfig && wsConfig.getLastRow() >= 2) {
+  if (wsConfig) {
     const maTarget = normalizeMaGV_(maGVOpt || (wsDsGv && teacherRowIdx >= 2 ? wsDsGv.getRange(teacherRowIdx, 1).getValue() : ""));
     if (maTarget) {
-      const mVals = wsConfig.getRange(2, 13, wsConfig.getLastRow() - 1, 1).getValues();
-      for (let r = 0; r < mVals.length; r++) {
-        if (normalizeMaGV_(mVals[r][0]) === maTarget) {
-          wsConfig.getRange(r + 2, 16).setValue(totalHours);
-          break;
+      if (preloadedCfgSnap && preloadedCfgSnap.teacherMap) {
+        const cfgEntry = preloadedCfgSnap.teacherMap[maTarget];
+        if (cfgEntry && cfgEntry.rowIndex && Math.abs(cfgEntry.gioQuyChuan - totalHours) >= 0.005) {
+          wsConfig.getRange(cfgEntry.rowIndex, 16).setValue(totalHours);
+        }
+      } else if (wsConfig.getLastRow() >= 2) {
+        const mVals = wsConfig.getRange(2, 13, wsConfig.getLastRow() - 1, 1).getValues();
+        for (let r = 0; r < mVals.length; r++) {
+          if (normalizeMaGV_(mVals[r][0]) === maTarget) {
+            wsConfig.getRange(r + 2, 16).setValue(totalHours);
+            break;
+          }
         }
       }
     }
@@ -923,6 +1223,7 @@ function syncV1V2ToMasterTkb_(ssMaster, maGV_Raw, teacherName, reqInfo, v1List, 
 
   const matchedOwnRows = {};
   const pendingApprovalClasses = [];
+  const newRowsToAppend = [];
   let added = 0, updated = 0, claimed = 0, unassigned = 0;
 
   incoming.forEach(({ zone, item }) => {
@@ -933,9 +1234,13 @@ function syncV1V2ToMasterTkb_(ssMaster, maGV_Raw, teacherName, reqInfo, v1List, 
     const maSoVal = /^\d+$/.test(maSoStr) ? Number(maSoStr) : maSoStr;
     const khoi = String(item.khoiLop || "").trim();
     const loai = String(item.loaiLop || "").trim().toUpperCase();
-    const soSV = zone === "v1"
+    const dvtV2Upper = String(item.donViTinh || "").trim().toUpperCase();
+    const hasExplicitSvV2 = item.soSVThucTe !== undefined && item.soSVThucTe !== "" && Number(item.soSVThucTe) >= 0;
+    const soSVRaw = zone === "v1"
       ? Math.round(parseInputDecimal_(item.soSV, 0))
-      : Math.round(parseInputDecimal_(item.soSVThucTe !== undefined && item.soSVThucTe !== "" ? item.soSVThucTe : (item.soLuong ?? item.soSV), 0));
+      : (hasExplicitSvV2
+          ? Math.round(parseInputDecimal_(item.soSVThucTe, 0))
+          : (dvtV2Upper === "SV" ? Math.round(parseInputDecimal_(item.soLuong ?? item.soSV, 0)) : null));
     const soGio = zone === "v1" ? parseInputDecimal_(item.soGio, 0) : "";
     const heSo = zone === "v1" ? parseInputDecimal_(item.heSoMon, 1) : parseInputDecimal_(item.heSo, 1);
     const soTC = zone === "v2" ? Math.round(parseInputDecimal_(item.soTinChi ?? item.soTC, 0)) : "";
@@ -946,24 +1251,31 @@ function syncV1V2ToMasterTkb_(ssMaster, maGV_Raw, teacherName, reqInfo, v1List, 
     const specialRule = rulesMap[ruleKey] || null;
     const isFactorOverride = Boolean(reqInfo.canEditCourseFactor && (factorOverrideSet[key] || item.factorOverrideApproved));
 
-    // CASE 1: Đã có dòng của chính GV này -> Cập nhật TẠI CHỖ (chỉ ghi log nếu có thay đổi số liệu)
+    // CASE 1: Đã có dòng của chính GV này -> Cập nhật TẠI CHỖ (CHỈ ghi đúng ô có thay đổi!)
     if (ownRowsByKey[key] && ownRowsByKey[key].length > 0) {
       const targetRow = ownRowsByKey[key].shift();
       matchedOwnRows[targetRow] = true;
       const oldRow = tkbValues[targetRow - 1];
-      const oldSv = parseInputDecimal_(oldRow[C.SO_SV - 1], 0);
+      const oldSv = Math.round(parseInputDecimal_(oldRow[C.SO_SV - 1], 0));
       const oldGio = parseInputDecimal_(oldRow[C.SO_GIO - 1], 0);
       const oldHs = parseInputDecimal_(oldRow[C.HE_SO - 1], 1);
+      const oldTc = Math.round(parseInputDecimal_(oldRow[C.SO_TC - 1], 0));
+      const effectiveSv = (soSVRaw === null) ? oldSv : soSVRaw;
 
       const factorChanged = Math.abs(oldHs - heSo) > 0.0001;
       const effectiveHs = (factorChanged && !reqInfo.canEditCourseFactor && !specialRule) ? oldHs : heSo;
-      const changed = (oldSv !== soSV) || (zone === "v1" && oldGio !== soGio) || (Math.abs(oldHs - effectiveHs) > 0.0001);
-      if (changed) {
-        if (zone === "v1") wsTkb.getRange(targetRow, C.SO_GIO).setValue(soGio);
-        if (zone === "v2" && soTC > 0) wsTkb.getRange(targetRow, C.SO_TC).setValue(soTC);
-        wsTkb.getRange(targetRow, C.SO_SV).setValue(soSV);
-        wsTkb.getRange(targetRow, C.HE_SO).setValue(effectiveHs);
-        if (teacherName) wsTkb.getRange(targetRow, C.TEN_GV).setValue(teacherName);
+      const svChanged = oldSv !== effectiveSv;
+      const gioChanged = zone === "v1" && Math.abs(oldGio - soGio) > 0.0001;
+      const hsChanged = Math.abs(oldHs - effectiveHs) > 0.0001;
+      const tcChanged = zone === "v2" && soTC > 0 && oldTc !== soTC;
+      if (svChanged || gioChanged || hsChanged || tcChanged) {
+        if (gioChanged) wsTkb.getRange(targetRow, C.SO_GIO).setValue(soGio);
+        if (tcChanged) wsTkb.getRange(targetRow, C.SO_TC).setValue(soTC);
+        if (svChanged) wsTkb.getRange(targetRow, C.SO_SV).setValue(effectiveSv);
+        if (hsChanged) wsTkb.getRange(targetRow, C.HE_SO).setValue(effectiveHs);
+        if (teacherName && String(oldRow[C.TEN_GV - 1] || "").trim() !== teacherName) {
+          wsTkb.getRange(targetRow, C.TEN_GV).setValue(teacherName);
+        }
         const actionTag = (reqInfo.canEditCourseFactor && (isFactorOverride || factorChanged))
           ? `FACTOR_APPROVED:${effectiveHs}`
           : "EDIT";
@@ -973,17 +1285,25 @@ function syncV1V2ToMasterTkb_(ssMaster, maGV_Raw, teacherName, reqInfo, v1List, 
       return;
     }
 
+    const soSV = soSVRaw === null ? 0 : soSVRaw;
+
     // CASE 2: Vùng 1 trùng dòng chưa phân công (O == "") trên TKB -> Nhận lại chính dòng đó
     if (zone === "v1" && unassignedByKey[key] && unassignedByKey[key].length > 0) {
       const claimRow = unassignedByKey[key].shift();
       const oldRow = tkbValues[claimRow - 1];
       const oldHs = parseInputDecimal_(oldRow[C.HE_SO - 1], 1);
       const effectiveHs = reqInfo.canEditCourseFactor ? heSo : oldHs;
-      wsTkb.getRange(claimRow, C.MA_GV).setNumberFormat("@").setValue(maGV_Raw);
-      if (teacherName) wsTkb.getRange(claimRow, C.TEN_GV).setValue(teacherName);
-      wsTkb.getRange(claimRow, C.SO_GIO).setValue(soGio);
-      wsTkb.getRange(claimRow, C.SO_SV).setValue(soSV);
-      wsTkb.getRange(claimRow, C.HE_SO).setValue(effectiveHs);
+      wsTkb.getRange(claimRow, C.MA_GV).setNumberFormat("@");
+      wsTkb.getRange(claimRow, C.MA_GV, 1, 2).setValues([[maGV_Raw, teacherName || String(oldRow[C.TEN_GV - 1] || "").trim()]]);
+      if (Math.abs(parseInputDecimal_(oldRow[C.SO_GIO - 1], 0) - soGio) > 0.0001) {
+        wsTkb.getRange(claimRow, C.SO_GIO).setValue(soGio);
+      }
+      if (Math.round(parseInputDecimal_(oldRow[C.SO_SV - 1], 0)) !== soSV) {
+        wsTkb.getRange(claimRow, C.SO_SV).setValue(soSV);
+      }
+      if (Math.abs(oldHs - effectiveHs) > 0.0001) {
+        wsTkb.getRange(claimRow, C.HE_SO).setValue(effectiveHs);
+      }
       const actionTag = (reqInfo.canEditCourseFactor && Math.abs(oldHs - effectiveHs) > 0.0001)
         ? `FACTOR_APPROVED:${effectiveHs}`
         : "CLAIM";
@@ -1024,18 +1344,23 @@ function syncV1V2ToMasterTkb_(ssMaster, maGV_Raw, teacherName, reqInfo, v1List, 
     newRowArr[C.HE_SO - 1] = heSo;
     newRowArr[C.LOG_AK - 1] = formatTkbAuditLog_(reqInfo, isNonTkbClass ? "APPROVED" : "SPLIT_ADD");
 
-    const appendRowIdx = wsTkb.getLastRow() + 1;
-    wsTkb.getRange(appendRowIdx, 1, 1, C.LOG_AK).setValues([newRowArr]);
-    wsTkb.getRange(appendRowIdx, C.MA_GV).setNumberFormat("@").setValue(maGV_Raw);
+    newRowsToAppend.push(newRowArr);
     added++;
   });
 
-  // CASE 4: Xóa lớp ở V1/V2 -> Gỡ mã GV & tên GV + ghi log [UNASSIGNED] vào cột AK (không xóa dòng gốc)
+  // Gom chèn toàn bộ các dòng mới vào MASTER!TKB bằng ĐÚNG 1 lệnh setValues!
+  if (newRowsToAppend.length > 0) {
+    const appendStart = wsTkb.getLastRow() + 1;
+    wsTkb.getRange(appendStart, C.MA_GV, newRowsToAppend.length, 1).setNumberFormat("@");
+    wsTkb.getRange(appendStart, 1, newRowsToAppend.length, C.LOG_AK).setValues(newRowsToAppend);
+  }
+
+  // CASE 4: Xóa lớp ở V1/V2 -> Gỡ mã GV & tên GV (1 lệnh 2 cột) + ghi log [UNASSIGNED] vào cột AK
+  const unassignLog = formatTkbAuditLog_(reqInfo, "UNASSIGNED");
   allOwnRows.forEach(rowNum => {
     if (!matchedOwnRows[rowNum]) {
-      wsTkb.getRange(rowNum, C.MA_GV).setValue("");
-      wsTkb.getRange(rowNum, C.TEN_GV).setValue("");
-      wsTkb.getRange(rowNum, C.LOG_AK).setValue(formatTkbAuditLog_(reqInfo, "UNASSIGNED"));
+      wsTkb.getRange(rowNum, C.MA_GV, 1, 2).setValues([["", ""]]);
+      wsTkb.getRange(rowNum, C.LOG_AK).setValue(unassignLog);
       unassigned++;
     }
   });
@@ -1529,7 +1854,8 @@ function handleBatchSyncSmartMerge_(payload, sessionUser) {
 
     // 2. Duyệt từng GV trong DS_GV
     const dsVals = wsDsGv.getDataRange().getValues();
-    const cfgTeacherMap = getMasterConfigTeacherMap_(wsConfig);
+    const cfgSnap = readMasterConfigSnapshot_(wsConfig);
+    const cfgTeacherMap = cfgSnap.teacherMap;
     const COL_TRANG_THAI = 24; // Cột X
     const COL_KHOA = 26;       // Cột Z
     let syncedCount = 0, skippedLocked = 0, unlockedCount = 0, errorsCount = 0;
@@ -1556,7 +1882,8 @@ function handleBatchSyncSmartMerge_(payload, sessionUser) {
         const sheet = findPersonalReportSheet_(personalSs, teacherName, maGV_Raw);
         if (!sheet) continue;
 
-        const existingZones = readExistingV1ToV4_(sheet, wsConfig);
+        const sheetSnap = loadPersonalSheetSnapshot_(sheet, cfgSnap);
+        const existingZones = readExistingV1ToV4FromSnapshot_(sheetSnap);
         const tkbOwn = tkbByTeacher[maNorm] || { v1: [], v2: [] };
 
         // Gộp thông minh V1 & V2 theo từng dòng (giữ nguyên 100% kỳ ngoài targetSemSet!)
@@ -1569,17 +1896,21 @@ function handleBatchSyncSmartMerge_(payload, sessionUser) {
         // Gộp thông minh V4 (TUYỆT ĐỐI giữ nguyên cột Số đề của GV đã kê!)
         const mergedV4 = mergeV4Smart_(existingZones.v4, mergedV1.rows, targetSemSet, mergeMode);
 
-        // Chỉ ghi lại V1–V4 (TUYỆT ĐỐI không đụng V5–V8!)
-        writeZonesToPersonalSheet_(sheet, wsConfig, {
+        // Chỉ ghi lại V1–V4 (TUYỆT ĐỐI không đụng V5–V8 và chỉ ghi khối cột có thay đổi!)
+        const writeStats = writeZonesToPersonalSheet_(sheet, wsConfig, {
           v1: mergedV1.rows,
           v2: mergedV2.rows,
           v3: mergedV3,
           v4: mergedV4
-        });
+        }, sheetSnap);
 
-        SpreadsheetApp.flush();
-        syncTotalHoursToDsGv_(sheet, wsConfig, wsDsGv, teacherRowIdx, 0, maGV_Raw);
-        wsDsGv.getRange(teacherRowIdx, COL_TRANG_THAI).setValue(""); // Xóa CHỜ_ĐỒNG_BỘ
+        if (writeStats && writeStats.writtenBlocks > 0) {
+          SpreadsheetApp.flush();
+        }
+        syncTotalHoursToDsGv_(sheet, wsConfig, wsDsGv, teacherRowIdx, 0, maGV_Raw, cfgSnap);
+        if (String(dsVals[r][COL_TRANG_THAI - 1] || "").trim() !== "") {
+          wsDsGv.getRange(teacherRowIdx, COL_TRANG_THAI).setValue(""); // Xóa CHỜ_ĐỒNG_BỘ
+        }
 
         const hasChanges = mergedV1.changed || mergedV2.changed;
         if (isLocked && lockedPolicy === "update_and_unlock" && hasChanges) {
