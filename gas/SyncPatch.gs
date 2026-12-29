@@ -61,6 +61,79 @@ function isTruthyLock_(val) {
   return s === "LOCK" || s === "TRUE" || s === "1" || s === "KHÓA" || s === "KHOA" || s === "YES";
 }
 
+function letterToColumn_(letter) {
+  const s = String(letter || "").trim().toUpperCase();
+  if (!s || !/^[A-Z]+$/.test(s)) return 1;
+  let col = 0;
+  for (let i = 0; i < s.length; i++) {
+    col = col * 26 + (s.charCodeAt(i) - 64);
+  }
+  return col;
+}
+
+function extractSpreadsheetId_(val) {
+  const s = String(val === undefined || val === null ? "" : val).trim();
+  if (!s) return "";
+  const urlMatch = s.match(/\/d\/([a-zA-Z0-9_-]{20,})/);
+  if (urlMatch) return urlMatch[1];
+  const rawMatch = s.match(/^[a-zA-Z0-9_-]{25,}$/);
+  if (rawMatch) return rawMatch[0];
+  return "";
+}
+
+function getMasterConfigTeacherMap_(wsConfig) {
+  const map = {};
+  if (!wsConfig || wsConfig.getLastRow() < 2) return map;
+  const rows = wsConfig.getRange(2, 13, wsConfig.getLastRow() - 1, 4).getValues();
+  for (let i = 0; i < rows.length; i++) {
+    const norm = normalizeMaGV_(rows[i][0]);
+    if (!norm) continue;
+    const rawLink = String(rows[i][1] || "").trim();
+    map[norm] = {
+      rowIndex: i + 2,
+      fileUrl: rawLink,
+      fileId: extractSpreadsheetId_(rawLink),
+      isLocked: isTruthyLock_(rows[i][2]),
+      gioQuyChuan: parseSheetTotalNumber_(rows[i][3], 0)
+    };
+  }
+  return map;
+}
+
+function resolvePersonalFileId_(dsRow, cfgEntry, fallbackUrl) {
+  // Ưu tiên 1: Cột T (index 19 - File thống kê trên DS_GV)
+  if (dsRow && dsRow.length > 19) {
+    const idT = extractSpreadsheetId_(dsRow[19]);
+    if (idT) return idT;
+  }
+  // Ưu tiên 2: Cột I (index 8 - ID file trên DS_GV)
+  if (dsRow && dsRow.length > 8) {
+    const idI = extractSpreadsheetId_(dsRow[8]);
+    if (idI) return idI;
+  }
+  // Ưu tiên 3: MASTER!CONFIG (M2:P...)
+  if (cfgEntry && (cfgEntry.fileId || cfgEntry.fileUrl)) {
+    const idCfg = cfgEntry.fileId || extractSpreadsheetId_(cfgEntry.fileUrl);
+    if (idCfg) return idCfg;
+  }
+  // Ưu tiên 4: fallbackUrl từ payload
+  if (fallbackUrl) {
+    const idFb = extractSpreadsheetId_(fallbackUrl);
+    if (idFb) return idFb;
+  }
+  // Dự phòng cuối: quét mọi cột trong dòng DS_GV tìm link Google Sheets
+  if (dsRow) {
+    for (let c = 0; c < dsRow.length; c++) {
+      const s = String(dsRow[c] || "").trim();
+      if (s.indexOf("docs.google.com/spreadsheets") !== -1) {
+        const idAny = extractSpreadsheetId_(s);
+        if (idAny) return idAny;
+      }
+    }
+  }
+  return "";
+}
+
 /**
  * Xác định quyền Quản lý (TBM, TK, PK, ADMIN) trực tiếp từ DS_GV hoặc sessionUser (không tin hoàn toàn client!)
  */
@@ -207,7 +280,7 @@ function parseZoneBounds_(sheet, wsConfig, zoneIndex0) {
   const cfg = zoneConfigs[zoneIndex0];
   const keyStart = String(cfg[1] || "").trim().toLowerCase();
   const offsetStart = parseInt(cfg[2], 10) || 3;
-  const scanColIdx = letterToColumn(String(cfg[5] || "A").trim()) - 1;
+  const scanColIdx = letterToColumn_(String(cfg[5] || "A").trim()) - 1;
 
   let headerRow = -1;
   for (let i = 0; i < allVals.length; i++) {
@@ -383,7 +456,7 @@ function evaluateSpecialCourseRule_(rule, soSV, fallbackSoGio) {
 
 function handleGetSpecialCourseRules_(payload, sessionUser) {
   try {
-    const ssMaster = SpreadsheetApp.openById(SS_ID);
+    const ssMaster = SpreadsheetApp.openById(APP_CFG.MASTER_SPREADSHEET_ID);
     const rules = readSpecialRulesList_(ssMaster);
     return { success: true, rules: rules, count: rules.length };
   } catch (e) {
@@ -395,8 +468,8 @@ function handleSaveSpecialCourseRules_(payload, sessionUser) {
   const lock = LockService.getScriptLock();
   lock.waitLock(25000);
   try {
-    const ssMaster = SpreadsheetApp.openById(SS_ID);
-    const ssDsGv = SpreadsheetApp.openById(DS_GV_SS_ID);
+    const ssMaster = SpreadsheetApp.openById(APP_CFG.MASTER_SPREADSHEET_ID);
+    const ssDsGv = SpreadsheetApp.openById(APP_CFG.SET_DTU_SPREADSHEET_ID);
     const wsDsGv = ssDsGv.getSheetByName("DS_GV") || ssDsGv.getSheets()[0];
     const reqInfo = resolveRequesterInfo_(wsDsGv, payload, sessionUser);
     if (!reqInfo.canManageSpecialRules) {
@@ -481,27 +554,29 @@ function handleSaveTeacherDetails_(payload, sessionUser) {
     const maGV_Norm = normalizeMaGV_(maGV_Raw);
     if (!maGV_Norm) return { success: false, message: "Thiếu mã Giảng viên (maGV)." };
 
-    const ssMaster = SpreadsheetApp.openById(SS_ID);
+    const ssMaster = SpreadsheetApp.openById(APP_CFG.MASTER_SPREADSHEET_ID);
     const wsConfig = ssMaster.getSheetByName("CONFIG");
-    const ssDsGv = SpreadsheetApp.openById(DS_GV_SS_ID);
+    const ssDsGv = SpreadsheetApp.openById(APP_CFG.SET_DTU_SPREADSHEET_ID);
     const wsDsGv = ssDsGv.getSheetByName("DS_GV") || ssDsGv.getSheets()[0];
 
     const reqInfo = resolveRequesterInfo_(wsDsGv, payload, sessionUser);
 
-    // 1. KIỂM TRA MASTER LOCK (CONFIG!B24) & KHÓA CÁ NHÂN (DS_GV!Z)
+    // 1. KIỂM TRA MASTER LOCK (CONFIG!B24) & KHÓA CÁ NHÂN (MASTER!CONFIG cột O + DS_GV cột Z)
     const isMasterLocked = isTruthyLock_(wsConfig ? wsConfig.getRange("B24").getValue() : "");
+    const cfgTeacherMap = getMasterConfigTeacherMap_(wsConfig);
+    const cfgEntry = cfgTeacherMap[maGV_Norm] || null;
     const dsData = wsDsGv.getDataRange().getValues();
     let teacherRowIdx = -1;
     let teacherName = String(payload.hoTen || "").trim();
     let personalFileId = "";
-    let isIndividualLocked = false;
+    let isIndividualLocked = Boolean(cfgEntry && cfgEntry.isLocked);
 
     for (let r = 1; r < dsData.length; r++) {
       if (dsData[r][0] && normalizeMaGV_(dsData[r][0]) === maGV_Norm) {
         teacherRowIdx = r + 1;
         if (!teacherName && dsData[r][1]) teacherName = String(dsData[r][1]).trim();
-        personalFileId = String(dsData[r][8] || "").trim(); // Cột I
-        isIndividualLocked = isTruthyLock_(dsData[r][25]);   // Cột Z
+        personalFileId = resolvePersonalFileId_(dsData[r], cfgEntry, payload.fileUrl);
+        isIndividualLocked = Boolean(isIndividualLocked || isTruthyLock_(dsData[r][25]));   // Cột Z + CONFIG!O
         break;
       }
     }
@@ -514,11 +589,7 @@ function handleSaveTeacherDetails_(payload, sessionUser) {
       return { success: false, isLocked: true, message: "Bảng kê đang ở trạng thái KHÓA CÁ NHÂN. Không thể lưu!" };
     }
 
-    if (!personalFileId && payload.fileUrl) {
-      const m = String(payload.fileUrl).match(/\/d\/([a-zA-Z0-9_-]{20,})/);
-      if (m) personalFileId = m[1];
-    }
-    if (!personalFileId) return { success: false, message: "GV chưa có ID file cá nhân (cột I)." };
+    if (!personalFileId) return { success: false, message: "GV chưa có link/ID file cá nhân (Cột T / Cột I trên DS_GV)." };
 
     // 2. KIỂM SOÁT HỆ SỐ MÔN PHÍA SERVER (PHƯƠNG ÁN B) & QUY TẮC ĐẶC BIỆT THEO SĨ SỐ
     const zones = payload.zones || { v1: payload.classes || [] };
@@ -534,9 +605,9 @@ function handleSaveTeacherDetails_(payload, sessionUser) {
     // 2B. GHI DỮ LIỆU VÙNG 1–6 VÀO FILE CÁ NHÂN (BẢO TOÀN 100% CÔNG THỨC, GHI KIỂU NUMBER)
     writeZonesToPersonalSheet_(personalSheet, wsConfig, zones);
 
-    // 3. BẮT BUỘC FLUSH TRƯỚC KHI ĐỌC F273 -> GHI CỘT Q (DS_GV)
+    // 3. BẮT BUỘC FLUSH TRƯỚC KHI ĐỌC F273 -> GHI CỘT Q (DS_GV) & CỘT P (MASTER!CONFIG)
     SpreadsheetApp.flush();
-    const liveTotalHours = syncTotalHoursToDsGv_(personalSheet, wsConfig, wsDsGv, teacherRowIdx, payload.totalQuyChuan);
+    const liveTotalHours = syncTotalHoursToDsGv_(personalSheet, wsConfig, wsDsGv, teacherRowIdx, payload.totalQuyChuan, maGV_Raw);
 
     // 4. ĐỒNG BỘ V1 & V2 LÊN MASTER!TKB (CÓ RBAC DUYỆT LỚP NGOÀI TKB + BẢO VỆ HỆ SỐ + GHI LOG USER CỘT AK)
     let tkbResult = { added: 0, updated: 0, claimed: 0, unassigned: 0, pendingApprovalClasses: [] };
@@ -693,10 +764,10 @@ function writeZonesToPersonalSheet_(sheet, wsConfig, zones) {
   }
 }
 
-function syncTotalHoursToDsGv_(personalSheet, wsConfig, wsDsGv, teacherRowIdx, clientFallbackTotal) {
-  const targetCellAddr = String(wsConfig.getRange("AK2").getValue() || "F273").trim();
-  const colLetter = String(wsConfig.getRange("AK4").getValue() || "Q").trim().toUpperCase();
-  const colIdx = letterToColumn(colLetter);
+function syncTotalHoursToDsGv_(personalSheet, wsConfig, wsDsGv, teacherRowIdx, clientFallbackTotal, maGVOpt) {
+  const targetCellAddr = String((wsConfig && wsConfig.getRange("AK2").getValue()) || "F273").trim();
+  const colLetter = String((wsConfig && wsConfig.getRange("AK4").getValue()) || "Q").trim().toUpperCase();
+  const colIdx = letterToColumn_(colLetter);
 
   let rawVal = personalSheet.getRange(targetCellAddr).getValue();
   if (rawVal === "" || rawVal === null || isNaN(parseSheetTotalNumber_(rawVal, NaN))) {
@@ -713,7 +784,24 @@ function syncTotalHoursToDsGv_(personalSheet, wsConfig, wsDsGv, teacherRowIdx, c
   if (isNaN(totalHours)) totalHours = parseSheetTotalNumber_(clientFallbackTotal, 0);
   totalHours = Math.round(totalHours * 100) / 100;
 
-  wsDsGv.getRange(teacherRowIdx, colIdx).setValue(totalHours);
+  if (wsDsGv && teacherRowIdx && teacherRowIdx >= 2) {
+    wsDsGv.getRange(teacherRowIdx, colIdx).setValue(totalHours);
+  }
+
+  // Đồng bộ kèm cột P (cột 16) trên MASTER!CONFIG nếu có dòng tương ứng của GV
+  if (wsConfig && wsConfig.getLastRow() >= 2) {
+    const maTarget = normalizeMaGV_(maGVOpt || (wsDsGv && teacherRowIdx >= 2 ? wsDsGv.getRange(teacherRowIdx, 1).getValue() : ""));
+    if (maTarget) {
+      const mVals = wsConfig.getRange(2, 13, wsConfig.getLastRow() - 1, 1).getValues();
+      for (let r = 0; r < mVals.length; r++) {
+        if (normalizeMaGV_(mVals[r][0]) === maTarget) {
+          wsConfig.getRange(r + 2, 16).setValue(totalHours);
+          break;
+        }
+      }
+    }
+  }
+
   return totalHours;
 }
 
@@ -962,9 +1050,9 @@ function handleUpdateClassAssignment_(payload, sessionUser) {
   lock.waitLock(20000);
 
   try {
-    const ssMaster = SpreadsheetApp.openById(SS_ID);
+    const ssMaster = SpreadsheetApp.openById(APP_CFG.MASTER_SPREADSHEET_ID);
     const wsTkb = ssMaster.getSheetByName("TKB");
-    const ssDsGv = SpreadsheetApp.openById(DS_GV_SS_ID);
+    const ssDsGv = SpreadsheetApp.openById(APP_CFG.SET_DTU_SPREADSHEET_ID);
     const wsDsGv = ssDsGv.getSheetByName("DS_GV") || ssDsGv.getSheets()[0];
 
     const reqInfo = resolveRequesterInfo_(wsDsGv, payload, sessionUser);
@@ -1065,9 +1153,9 @@ function handleImportTkbData_(payload, sessionUser) {
   lock.waitLock(30000);
 
   try {
-    const ssMaster = SpreadsheetApp.openById(SS_ID);
+    const ssMaster = SpreadsheetApp.openById(APP_CFG.MASTER_SPREADSHEET_ID);
     const wsTkb = ssMaster.getSheetByName("TKB");
-    const ssDsGv = SpreadsheetApp.openById(DS_GV_SS_ID);
+    const ssDsGv = SpreadsheetApp.openById(APP_CFG.SET_DTU_SPREADSHEET_ID);
     const wsDsGv = ssDsGv.getSheetByName("DS_GV") || ssDsGv.getSheets()[0];
 
     const reqInfo = resolveRequesterInfo_(wsDsGv, payload, sessionUser);
@@ -1342,10 +1430,10 @@ function handleBatchSyncSmartMerge_(payload, sessionUser) {
   lock.waitLock(30000);
 
   try {
-    const ssMaster = SpreadsheetApp.openById(SS_ID);
+    const ssMaster = SpreadsheetApp.openById(APP_CFG.MASTER_SPREADSHEET_ID);
     const wsTkb = ssMaster.getSheetByName("TKB");
     const wsConfig = ssMaster.getSheetByName("CONFIG");
-    const ssDsGv = SpreadsheetApp.openById(DS_GV_SS_ID);
+    const ssDsGv = SpreadsheetApp.openById(APP_CFG.SET_DTU_SPREADSHEET_ID);
     const wsDsGv = ssDsGv.getSheetByName("DS_GV") || ssDsGv.getSheets()[0];
 
     const reqInfo = resolveRequesterInfo_(wsDsGv, payload, sessionUser);
@@ -1441,6 +1529,7 @@ function handleBatchSyncSmartMerge_(payload, sessionUser) {
 
     // 2. Duyệt từng GV trong DS_GV
     const dsVals = wsDsGv.getDataRange().getValues();
+    const cfgTeacherMap = getMasterConfigTeacherMap_(wsConfig);
     const COL_TRANG_THAI = 24; // Cột X
     const COL_KHOA = 26;       // Cột Z
     let syncedCount = 0, skippedLocked = 0, unlockedCount = 0, errorsCount = 0;
@@ -1452,8 +1541,9 @@ function handleBatchSyncSmartMerge_(payload, sessionUser) {
 
       const teacherRowIdx = r + 1;
       const teacherName = String(dsVals[r][1] || "").trim();
-      const fileId = String(dsVals[r][8] || "").trim();
-      const isLocked = isTruthyLock_(dsVals[r][25]);
+      const cfgEntry = cfgTeacherMap[maNorm] || null;
+      const fileId = resolvePersonalFileId_(dsVals[r], cfgEntry, "");
+      const isLocked = Boolean(isTruthyLock_(dsVals[r][25]) || (cfgEntry && cfgEntry.isLocked));
       if (!fileId) continue;
 
       if (isLocked && lockedPolicy === "skip_locked") {
@@ -1488,12 +1578,15 @@ function handleBatchSyncSmartMerge_(payload, sessionUser) {
         });
 
         SpreadsheetApp.flush();
-        syncTotalHoursToDsGv_(sheet, wsConfig, wsDsGv, teacherRowIdx, 0);
+        syncTotalHoursToDsGv_(sheet, wsConfig, wsDsGv, teacherRowIdx, 0, maGV_Raw);
         wsDsGv.getRange(teacherRowIdx, COL_TRANG_THAI).setValue(""); // Xóa CHỜ_ĐỒNG_BỘ
 
         const hasChanges = mergedV1.changed || mergedV2.changed;
         if (isLocked && lockedPolicy === "update_and_unlock" && hasChanges) {
-          wsDsGv.getRange(teacherRowIdx, COL_KHOA).setValue(""); // Mở khóa riêng GV có biến động để rà soát lại
+          wsDsGv.getRange(teacherRowIdx, COL_KHOA).setValue(""); // Mở khóa cột Z DS_GV
+          if (wsConfig && cfgEntry && cfgEntry.rowIndex) {
+            wsConfig.getRange(cfgEntry.rowIndex, 15).setValue(false); // Mở khóa cột O MASTER!CONFIG
+          }
           unlockedCount++;
         }
         syncedCount++;
@@ -1505,6 +1598,7 @@ function handleBatchSyncSmartMerge_(payload, sessionUser) {
 
     return {
       success: true,
+      status: "COMPLETED",
       syncedCount,
       skippedLocked,
       unlockedCount,
@@ -1702,14 +1796,15 @@ function mergeV4Smart_(existingV4, mergedV1Rows, targetSemSet, mergeMode) {
 // ----------------------------------------------------------------------------
 
 function repairAllDsGvColQ() {
-  const ssMaster = SpreadsheetApp.openById(SS_ID);
+  const ssMaster = SpreadsheetApp.openById(APP_CFG.MASTER_SPREADSHEET_ID);
   const wsConfig = ssMaster.getSheetByName("CONFIG");
-  const ssDsGv = SpreadsheetApp.openById(DS_GV_SS_ID);
+  const ssDsGv = SpreadsheetApp.openById(APP_CFG.SET_DTU_SPREADSHEET_ID);
   const wsDsGv = ssDsGv.getSheetByName("DS_GV") || ssDsGv.getSheets()[0];
 
-  const targetCellAddr = String(wsConfig.getRange("AK2").getValue() || "F273").trim();
-  const colLetter = String(wsConfig.getRange("AK4").getValue() || "Q").trim().toUpperCase();
-  const colQ = letterToColumn(colLetter);
+  const targetCellAddr = String((wsConfig && wsConfig.getRange("AK2").getValue()) || "F273").trim();
+  const colLetter = String((wsConfig && wsConfig.getRange("AK4").getValue()) || "Q").trim().toUpperCase();
+  const colQ = letterToColumn_(colLetter);
+  const cfgTeacherMap = getMasterConfigTeacherMap_(wsConfig);
 
   const data = wsDsGv.getDataRange().getValues();
   let fixed = 0;
@@ -1717,7 +1812,8 @@ function repairAllDsGvColQ() {
   for (let r = 1; r < data.length; r++) {
     const maGV = String(data[r][0] || "").trim();
     const hoTen = String(data[r][1] || "").trim();
-    const fileId = String(data[r][8] || "").trim();
+    const cfgEntry = cfgTeacherMap[normalizeMaGV_(maGV)] || null;
+    const fileId = resolvePersonalFileId_(data[r], cfgEntry, "");
     const currentQ = parseSheetTotalNumber_(data[r][colQ - 1], 0);
     if (!maGV || !fileId) continue;
 
@@ -1729,6 +1825,9 @@ function repairAllDsGvColQ() {
       const f273 = Math.round(parseSheetTotalNumber_(sheet.getRange(targetCellAddr).getValue(), 0) * 100) / 100;
       if (Math.abs(f273 - currentQ) >= 0.01) {
         wsDsGv.getRange(r + 1, colQ).setValue(f273);
+        if (wsConfig && cfgEntry && cfgEntry.rowIndex) {
+          wsConfig.getRange(cfgEntry.rowIndex, 16).setValue(f273);
+        }
         Logger.log(`✅ [${maGV}] ${hoTen}: ${currentQ} -> ${f273}`);
         fixed++;
       }
