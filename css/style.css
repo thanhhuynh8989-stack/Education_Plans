@@ -1201,6 +1201,52 @@ dialog.app-dialog::backdrop {
   background: #e2e8f0;
 }
 
+.pdf-fallback-panel {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 28px 20px;
+  gap: 12px;
+  background: #f8fafc;
+  color: #1e293b;
+}
+
+.pdf-fallback-panel[hidden] {
+  display: none !important;
+}
+
+.pdf-fallback-card {
+  max-width: 540px;
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  border-radius: 12px;
+  padding: 22px 24px;
+  box-shadow: 0 4px 16px rgba(15, 23, 42, 0.08);
+}
+
+.pdf-fallback-card h3 {
+  margin: 0 0 8px;
+  font-size: 16px;
+  color: #0f172a;
+}
+
+.pdf-fallback-card p {
+  margin: 0 0 14px;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: #475569;
+}
+
+.pdf-fallback-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+}
+
 /* ============================================================================
  * DETAILS MODAL ZONE CONTROLS & CARDS
  * ============================================================================ */
