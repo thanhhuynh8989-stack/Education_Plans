@@ -525,6 +525,19 @@ function handleExportPersonalPdf(user, payload) {
       tmpSheet.showSheet();
     }
 
+    // 0. Mở hiện toàn bộ dòng 1..lastPrintRow và cột A..O trước khi lọc ẩn dòng trống
+    // (tránh trường hợp file gốc của GV đang bị ẩn nhầm dòng header 1..13 hoặc dòng dữ liệu!)
+    try {
+      if (typeof tmpSheet.showRows === "function") {
+        tmpSheet.showRows(1, lastPrintRow);
+      }
+      if (typeof tmpSheet.showColumns === "function") {
+        tmpSheet.showColumns(1, 15);
+      }
+    } catch (showErr) {
+      Logger.log("⚠️ Bỏ qua showRows/showColumns khởi tạo: " + showErr.message);
+    }
+
     // 1. Gỡ đóng băng cột (nếu sheet gốc đang freeze 12 cột) và đóng băng dòng 1..9 (thông tin GV) để lặp lại trên mọi trang
     try {
       if (typeof tmpSheet.setFrozenColumns === "function") {
