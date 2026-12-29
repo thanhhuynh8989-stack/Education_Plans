@@ -1153,9 +1153,44 @@ dialog.app-dialog::backdrop {
 
 .preview-body {
   padding: 0;
-  height: 78dvh;
+  height: 80dvh;
   display: flex;
   flex-direction: column;
+  background: #e2e8f0;
+}
+
+.pdf-preview-info-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  padding: 7px 16px;
+  background: #eff6ff;
+  border-bottom: 1px solid #bfdbfe;
+  color: #1e3a8a;
+  font-size: 12px;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.pdf-preview-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.pdf-opt-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #ffffff;
+  border: 1px solid #93c5fd;
+  color: #1d4ed8;
+  font-size: 11px;
+  font-weight: 700;
 }
 
 .preview-iframe {
@@ -1163,6 +1198,7 @@ dialog.app-dialog::backdrop {
   height: 100%;
   border: none;
   flex: 1;
+  background: #e2e8f0;
 }
 
 /* ============================================================================

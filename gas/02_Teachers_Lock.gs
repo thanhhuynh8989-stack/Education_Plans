@@ -113,6 +113,7 @@ function handleGetAccessibleTeachers(user) {
     filtered = setDtuAccounts.filter(a => a.maGV.toUpperCase() === userMaUpper);
   }
 
+  const canViewSheetLink = Boolean(user && (user.isAdmin || user.isManager));
   const teachers = filtered.map(a => {
     const extra = cfgMap[a.maGV.toUpperCase()] || {};
     return {
@@ -124,7 +125,7 @@ function handleGetAccessibleTeachers(user) {
       isLocked: Boolean(extra.isLocked),
       trangThai: extra.trangThai || a.trangThai || "",
       gioQuyChuan: Number(extra.gioQuyChuan || a.gioQuyChuan || 0),
-      fileUrl: extra.fileUrl || ""
+      fileUrl: canViewSheetLink ? (extra.fileUrl || "") : ""
     };
   });
 
