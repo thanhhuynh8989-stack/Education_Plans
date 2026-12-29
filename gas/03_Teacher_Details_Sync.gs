@@ -505,6 +505,7 @@ function handleGetTeacherDetails(user, payload) {
     });
   }
 
+  var canViewSheetLink = Boolean(user && (user.isAdmin || user.isManager));
   return {
     success: true,
     maGV: maGV,
@@ -512,7 +513,7 @@ function handleGetTeacherDetails(user, payload) {
     isLocked: effectiveLocked,
     isIndividualLocked: isIndividualLocked,
     isMasterLocked: isMasterLocked,
-    fileUrl: effectiveFileUrl,
+    fileUrl: canViewSheetLink ? effectiveFileUrl : "",
     sourceType: "FILE_THONG_KE_COT_T",
     sourceFileName: opened.fileName,
     sheetUsedName: sheet.getName(),

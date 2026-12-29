@@ -608,6 +608,11 @@ window.AuthModule = {
       window.DetailsModule.specialRulesMap = {};
       window.DetailsModule.specialRulesLoaded = false;
     }
+    if (window.ReportsModule) {
+      window.ReportsModule._pdfPreviewData = null;
+      window.ReportsModule.currentDownloadUrl = "";
+      window.ReportsModule._isExportingPdf = false;
+    }
 
     const pEl = document.getElementById("loginPass");
     const errBox = document.getElementById("loginErrorMsg");

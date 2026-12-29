@@ -86,6 +86,8 @@ function doPost(e) {
       case "previewPersonalReport":
       case "getPersonalReportLink":
         return jsonResponse(handlePreviewPersonalReport(user, payload));
+      case "exportPersonalPdf":
+        return jsonResponse(handleExportPersonalPdf(user, payload));
       default:
         return jsonResponse({ success: false, message: "Action không được hỗ trợ: " + action });
     }

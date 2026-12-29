@@ -1,8 +1,11 @@
 // ============================================================================
-// MODULE UPLOAD EXCEL TKB, XEM TRƯỚC BẢNG KÊ, XUẤT EXCEL (KL 01a / KL 04)
+// MODULE UPLOAD EXCEL TKB, XEM TRƯỚC & XUẤT PDF THÔNG MINH (KL 01b A4 DỌC)
 // ============================================================================
 window.ReportsModule = {
   currentDownloadUrl: "",
+  _pdfPreviewData: null,
+  _isExportingPdf: false,
+  _pdfPreviewSeq: 0,
   _cachedWorkbook: null,
   _cachedFileName: "",
   _parsedUploadCache: null,
@@ -595,179 +598,980 @@ window.ReportsModule = {
     }
   },
 
-  async openPersonalPreview() {
-    const maGV = window.DetailsModule && window.DetailsModule.currentMaGV;
-    if (!maGV) return;
+  isCurrentUserManager() {
+    const user = (window.AuthModule && window.AuthModule.currentUser) || {};
+    return Boolean(user.isAdmin || user.isManager);
+  },
 
-    const modal = document.getElementById("previewModal");
-    const iframe = document.getElementById("previewIframe");
-    const loadingEl = document.getElementById("previewLoadingState");
-    const directLink = document.getElementById("previewOpenDirectLink");
-
-    if (modal && !modal.open) modal.showModal();
-    if (iframe) {
-      iframe.hidden = true;
-      iframe.src = "about:blank";
+  _pdfNum(val, fallback = 0) {
+    if (window.AppUtils && typeof window.AppUtils.parseDecimalInput === "function") {
+      return window.AppUtils.parseDecimalInput(val, fallback);
     }
-    if (loadingEl) loadingEl.hidden = false;
-    if (directLink) directLink.hidden = true;
+    const n = parseFloat(String(val ?? "").replace(/,/g, "."));
+    return Number.isFinite(n) ? n : fallback;
+  },
 
-    const res = await window.GasApi.call("previewPersonalReport", { maGV });
-    if (loadingEl) loadingEl.hidden = true;
+  _pdfRound(val, decimals = 2) {
+    if (window.AppUtils && typeof window.AppUtils.roundNumber === "function") {
+      return window.AppUtils.roundNumber(val, decimals);
+    }
+    const f = Math.pow(10, decimals);
+    return Math.round((this._pdfNum(val, 0) + Number.EPSILON) * f) / f;
+  },
 
-    if (!res || !res.success) {
-      if (modal && modal.open) modal.close();
-      window.AppUtils.toast(res ? res.message : "Không thể tạo bản xem trước!", "error", 5000);
+  _pdfFmt(val, decimals = 2) {
+    return this._pdfRound(val, decimals).toFixed(decimals);
+  },
+
+  _pdfFmtCompact(val) {
+    const n = this._pdfNum(val, 0);
+    if (Math.abs(n - Math.round(n)) < 0.0001) return String(Math.round(n));
+    return String(this._pdfRound(n, 2));
+  },
+
+  _pdfSemKey(rawHk) {
+    if (window.AppUtils && typeof window.AppUtils.normalizeSemesterKey === "function") {
+      return window.AppUtils.normalizeSemesterKey(rawHk);
+    }
+    const s = String(rawHk ?? "").trim().toUpperCase();
+    if (s.includes("HÈ") || s === "HE" || s === "3") return "hkHe";
+    if (s === "2" || s.includes("II")) return "hk2";
+    return "hk1";
+  },
+
+  _pdfCalcRowQc(row, zoneKey) {
+    if (!row || typeof row !== "object") return 0;
+    if (zoneKey === "v1") {
+      const gio = this._pdfNum(row.soGio, 0);
+      const hsl = this._pdfNum(row.heSoLop, 1) || 1;
+      const hsm = this._pdfNum(row.heSoMon, 1) || 1;
+      const calc = this._pdfRound(gio * hsl * hsm, 2);
+      return calc > 0 ? calc : this._pdfRound(this._pdfNum(row.quyChuan, 0), 2);
+    }
+    if (zoneKey === "v2") {
+      const sl = this._pdfNum(row.soLuong ?? row.soSV, 0);
+      const hs = this._pdfNum(row.heSo ?? row.heSoLop, 0);
+      const calc = this._pdfRound(sl * hs, 2);
+      return calc > 0 ? calc : this._pdfRound(this._pdfNum(row.quyChuan, 0), 2);
+    }
+    if (zoneKey === "v3") {
+      const sl = this._pdfNum(row.soLuong, 0);
+      const hs = this._pdfNum(row.heSo ?? row.heSoLop, 0);
+      const calc = this._pdfRound(sl * hs, 2);
+      return calc > 0 ? calc : this._pdfRound(this._pdfNum(row.quyChuan, 0), 2);
+    }
+    if (zoneKey === "v4") {
+      const sl = this._pdfNum(row.soDe ?? row.soLuong, 0);
+      const hs = this._pdfNum(row.heSo ?? row.heSoLop, 0);
+      const calc = this._pdfRound(sl * hs, 2);
+      return calc > 0 ? calc : this._pdfRound(this._pdfNum(row.quyChuan, 0), 2);
+    }
+    if (zoneKey === "v5") {
+      const h1 = this._pdfNum(row.hocKy1, 0);
+      const h2 = this._pdfNum(row.hocKy2, 0);
+      const h3 = row.hasSummer ? this._pdfNum(row.hocKyHe, 0) : 0;
+      return this._pdfRound(h1 + h2 + h3, 2);
+    }
+    if (zoneKey === "v6") {
+      return this._pdfRound(this._pdfNum(row.quyChuan ?? row.cotN ?? row.soGio, 0), 2);
+    }
+    return 0;
+  },
+
+  _pdfFilterNonEmptyRows(arr, zoneKey) {
+    return (Array.isArray(arr) ? arr : []).filter(r => {
+      if (!r || typeof r !== "object") return false;
+      const maChu = String(r.maChu || "").trim();
+      const maSo = String(r.maSo || "").trim();
+      const tenMon = String(r.tenMon || r.noiDung || "").trim();
+      const qc = this._pdfCalcRowQc(r, zoneKey);
+      return Boolean(maChu || maSo || tenMon || qc > 0);
+    });
+  },
+
+  /**
+   * Tạo tài liệu HTML chuẩn Mẫu KL 01b tối ưu cho A4 Dọc (Portrait), lề hẹp, tự ẩn dòng trống,
+   * tự động lặp lại thông tin Giảng viên trên MỌI trang in (thead vỏ ngoài)
+   * và lặp lại tiêu đề Vùng 1–4 khi vùng đó tràn sang trang mới (thead từng bảng vùng).
+   */
+  buildSmartPdfPreviewHtml(reportData) {
+    const esc = (v) => window.AppUtils
+      ? window.AppUtils.escapeHtml(v)
+      : String(v ?? "").replace(/[&<>"']/g, m => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m]));
+
+    const info = reportData.teacherInfo || {};
+    const maGV = String(reportData.maGV || info.maGV || "").trim();
+    const hoTen = String(reportData.hoTen || info.hoTen || maGV).trim();
+    const khoa = String(info.khoa || "TRƯỜNG ĐẠI HỌC DUY TÂN").trim();
+    const boMon = String(info.boMon || "").trim();
+    const chucVu = String(info.chucVu || info.role || "Giảng viên").trim();
+    const now = new Date();
+    const defaultNamHoc = now.getMonth() >= 6
+      ? `${now.getFullYear()} - ${now.getFullYear() + 1}`
+      : `${now.getFullYear() - 1} - ${now.getFullYear()}`;
+    const namHoc = String(reportData.namHoc || info.namHoc || defaultNamHoc).trim();
+
+    const zones = reportData.zones || {};
+    const v1 = this._pdfFilterNonEmptyRows(zones.v1, "v1");
+    const v2 = this._pdfFilterNonEmptyRows(zones.v2, "v2");
+    const v3 = this._pdfFilterNonEmptyRows(zones.v3, "v3");
+    const v4 = this._pdfFilterNonEmptyRows(zones.v4, "v4");
+    const v5Raw = Array.isArray(zones.v5) ? zones.v5 : [];
+    const v6Raw = Array.isArray(zones.v6) ? zones.v6 : [];
+
+    const totals = {
+      v1: { gio: 0, hk1: 0, hk2: 0, hkHe: 0 },
+      v2: { hk1: 0, hk2: 0, hkHe: 0 },
+      v3: { hk1: 0, hk2: 0, hkHe: 0 },
+      v4: { hk1: 0, hk2: 0, hkHe: 0 },
+      v5: { hk1: 0, hk2: 0, hkHe: 0 },
+      v6: 0
+    };
+
+    const semCells = (qc, hocKy, bucket) => {
+      const k = this._pdfSemKey(hocKy);
+      bucket[k] = this._pdfRound(bucket[k] + qc, 2);
+      return `<td class="num">${k === "hk1" ? this._pdfFmt(qc) : ""}</td>` +
+             `<td class="num">${k === "hk2" ? this._pdfFmt(qc) : ""}</td>` +
+             `<td class="num">${k === "hkHe" ? this._pdfFmt(qc) : ""}</td>`;
+    };
+
+    const colgroup15 = `
+      <colgroup>
+        <col style="width:3.2%" /><col style="width:5.2%" /><col style="width:4.8%" /><col style="width:6.8%" />
+        <col style="width:22.6%" /><col style="width:7.8%" /><col style="width:4.4%" /><col style="width:4.0%" />
+        <col style="width:4.6%" /><col style="width:4.8%" /><col style="width:5.0%" /><col style="width:5.8%" />
+        <col style="width:7.0%" /><col style="width:7.0%" /><col style="width:7.0%" />
+      </colgroup>
+    `;
+
+    const v1Rows = v1.map((r, i) => {
+      const qc = this._pdfCalcRowQc(r, "v1");
+      const gio = this._pdfNum(r.soGio, 0);
+      totals.v1.gio = this._pdfRound(totals.v1.gio + gio, 2);
+      const maGhep = String(r.maGhep || `${r.maChu || ""}${r.maSo || ""}`).trim();
+      return `<tr>
+        <td class="ctr">${i + 1}</td>
+        <td class="ctr">${esc(r.maChu || "")}</td>
+        <td class="ctr">${esc(r.maSo || "")}</td>
+        <td class="ctr">${esc(maGhep)}</td>
+        <td class="txt">${esc(r.tenMon || "")}</td>
+        <td class="ctr">${esc(r.khoiLop || "")}</td>
+        <td class="ctr">${esc(r.loaiLop || "")}</td>
+        <td class="ctr">${esc(r.hocKy || "")}</td>
+        <td class="num">${this._pdfFmtCompact(r.soSV || 0)}</td>
+        <td class="num">${this._pdfFmtCompact(r.heSoLop || 1)}</td>
+        <td class="num">${this._pdfFmtCompact(r.heSoMon || 1)}</td>
+        <td class="num">${this._pdfFmtCompact(gio)}</td>
+        ${semCells(qc, r.hocKy, totals.v1)}
+      </tr>`;
+    }).join("");
+
+    const v2Rows = v2.map((r, i) => {
+      const qc = this._pdfCalcRowQc(r, "v2");
+      const maGhep = String(r.maGhep || `${r.maChu || ""}${r.maSo || ""}`).trim();
+      const sl = this._pdfNum(r.soLuong ?? r.soSV, 0);
+      const hs = this._pdfNum(r.heSo ?? r.heSoLop, 0);
+      return `<tr>
+        <td class="ctr">${i + 1}</td>
+        <td class="ctr">${esc(r.maChu || "")}</td>
+        <td class="ctr">${esc(r.maSo || "")}</td>
+        <td class="ctr">${esc(maGhep)}</td>
+        <td class="txt">${esc(r.tenMon || "")}</td>
+        <td class="ctr">${esc(r.khoiLop || "")}</td>
+        <td class="ctr">${esc(r.loaiLop || "")}</td>
+        <td class="ctr">${esc(r.hocKy || "")}</td>
+        <td class="num">${this._pdfFmtCompact(r.soTinChi || r.soTC || 0)}</td>
+        <td class="ctr">${esc(r.donViTinh || "SV")}</td>
+        <td class="num">${this._pdfFmtCompact(sl)}</td>
+        <td class="num">${this._pdfFmtCompact(hs)}</td>
+        ${semCells(qc, r.hocKy, totals.v2)}
+      </tr>`;
+    }).join("");
+
+    const v3Rows = v3.map((r, i) => {
+      const qc = this._pdfCalcRowQc(r, "v3");
+      const maGhep = String(r.maGhep || `${r.maChu || ""}${r.maSo || ""}`).trim();
+      return `<tr>
+        <td class="ctr">${i + 1}</td>
+        <td class="ctr">${esc(r.maChu || "")}</td>
+        <td class="ctr">${esc(r.maSo || "")}</td>
+        <td class="ctr">${esc(maGhep)}</td>
+        <td class="txt">${esc(r.tenMon || "")}</td>
+        <td class="ctr">${esc(r.khoiLop || "")}</td>
+        <td class="ctr">${esc(r.loaiLop || "")}</td>
+        <td class="ctr">${esc(r.hocKy || "")}</td>
+        <td class="ctr">${esc(r.lanThi || "1")}</td>
+        <td class="ctr">${esc(r.donViTinh || "Bài")}</td>
+        <td class="num">${this._pdfFmtCompact(r.soLuong || 0)}</td>
+        <td class="num">${this._pdfFmtCompact(r.heSo ?? r.heSoLop ?? 0)}</td>
+        ${semCells(qc, r.hocKy, totals.v3)}
+      </tr>`;
+    }).join("");
+
+    const v4Rows = v4.map((r, i) => {
+      const qc = this._pdfCalcRowQc(r, "v4");
+      const maGhep = String(r.maGhep || `${r.maChu || ""}${r.maSo || ""}`).trim();
+      const soDe = this._pdfNum(r.soDe ?? r.soLuong, 0);
+      return `<tr>
+        <td class="ctr">${i + 1}</td>
+        <td class="ctr">${esc(r.maChu || "")}</td>
+        <td class="ctr">${esc(r.maSo || "")}</td>
+        <td class="ctr">${esc(maGhep)}</td>
+        <td class="txt">${esc(r.tenMon || "")}</td>
+        <td class="ctr">${esc(r.khoiLop || "")}</td>
+        <td class="ctr">${esc(r.loaiLop || "")}</td>
+        <td class="ctr">${esc(r.hocKy || "")}</td>
+        <td class="ctr">${esc(r.lanThi || "1")}</td>
+        <td class="ctr">${esc(r.donViTinh || "Đề")}</td>
+        <td class="num">${this._pdfFmtCompact(soDe)}</td>
+        <td class="num">${this._pdfFmtCompact(r.heSo ?? r.heSoLop ?? 0.8)}</td>
+        ${semCells(qc, r.hocKy, totals.v4)}
+      </tr>`;
+    }).join("");
+
+    const v5Rows = v5Raw.map(r => {
+      const h1 = this._pdfRound(this._pdfNum(r.hocKy1, 0), 2);
+      const h2 = this._pdfRound(this._pdfNum(r.hocKy2, 0), 2);
+      const h3 = r.hasSummer ? this._pdfRound(this._pdfNum(r.hocKyHe, 0), 2) : 0;
+      totals.v5.hk1 = this._pdfRound(totals.v5.hk1 + h1, 2);
+      totals.v5.hk2 = this._pdfRound(totals.v5.hk2 + h2, 2);
+      totals.v5.hkHe = this._pdfRound(totals.v5.hkHe + h3, 2);
+      return `<tr>
+        <td class="txt" style="font-weight:700;">${esc(r.tenMon || "")}</td>
+        <td class="num">${this._pdfFmt(h1)}</td>
+        <td class="num">${this._pdfFmt(h2)}</td>
+        <td class="num">${r.hasSummer ? this._pdfFmt(h3) : "—"}</td>
+      </tr>`;
+    }).join("");
+
+    const v6Filtered = v6Raw.filter((r, idx) => {
+      const qc = this._pdfCalcRowQc(r, "v6");
+      const title = String(r.tenMon || r.noiDung || "").trim();
+      if (idx < 2) return true;
+      return qc > 0 || (title && title !== "Hoạt động khác 2");
+    });
+    const v6Rows = v6Filtered.map((r, idx) => {
+      const qc = this._pdfCalcRowQc(r, "v6");
+      totals.v6 = this._pdfRound(totals.v6 + qc, 2);
+      return `<tr>
+        <td class="ctr">${r.stt || (idx + 1)}</td>
+        <td class="txt">${esc(r.tenMon || r.noiDung || "")}</td>
+        <td class="num">${this._pdfFmt(qc)}</td>
+      </tr>`;
+    }).join("");
+
+    const totalHk1 = this._pdfRound(totals.v1.hk1 + totals.v2.hk1 + totals.v3.hk1 + totals.v4.hk1 + totals.v5.hk1, 2);
+    const totalHk2 = this._pdfRound(totals.v1.hk2 + totals.v2.hk2 + totals.v3.hk2 + totals.v4.hk2 + totals.v5.hk2, 2);
+    const totalHkHe = this._pdfRound(totals.v1.hkHe + totals.v2.hkHe + totals.v3.hkHe + totals.v4.hkHe + totals.v5.hkHe, 2);
+    const teachingTotal = this._pdfRound(totalHk1 + totalHk2 + totalHkHe, 2);
+    const nckhTotal = this._pdfRound(totals.v6, 2);
+    const grandTotal = this._pdfRound(teachingTotal + nckhTotal, 2);
+
+    const dd = String(now.getDate()).padStart(2, "0");
+    const mm = String(now.getMonth() + 1).padStart(2, "0");
+    const yyyy = String(now.getFullYear());
+    const hh = String(now.getHours()).padStart(2, "0");
+    const mi = String(now.getMinutes()).padStart(2, "0");
+    const exportTimestamp = `${dd}/${mm}/${yyyy} ${hh}:${mi}`;
+    const emptyRow15 = `<tr><td colspan="15" class="empty-row">Không có dữ liệu trong mục này.</td></tr>`;
+
+    return `<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <title>Bảng kê KL 01b - ${esc(hoTen)} (${esc(maGV)})</title>
+  <style>
+    @page {
+      size: A4 portrait;
+      margin: 7mm 5mm 10mm 5mm;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 14px 10px 24px;
+      background: #e2e8f0;
+      font-family: "Segoe UI", Arial, Helvetica, sans-serif;
+      font-size: 9.5px;
+      line-height: 1.3;
+      color: #0f172a;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
+    .a4-sheet {
+      width: 100%;
+      max-width: 210mm;
+      margin: 0 auto;
+      background: #ffffff;
+      padding: 7mm 5.5mm 9mm;
+      box-shadow: 0 6px 24px rgba(15, 23, 42, 0.16);
+      border-radius: 4px;
+    }
+    .print-shell {
+      width: 100%;
+      border-collapse: collapse;
+    }
+    .print-shell > thead { display: table-header-group; }
+    .print-shell > tfoot { display: table-footer-group; }
+    .shell-cell { padding: 0; border: none; }
+    .repeat-lecturer-bar {
+      width: 100%;
+      border-collapse: collapse;
+      border-bottom: 1.5px solid #1e3a8a;
+      margin-bottom: 6px;
+      background: #f8fafc;
+    }
+    .repeat-lecturer-bar td {
+      border: none;
+      padding: 3px 5px;
+      font-size: 8.8px;
+      color: #1e293b;
+    }
+    .repeat-lecturer-bar .rl-left { font-weight: 700; color: #1e3a8a; }
+    .repeat-lecturer-bar .rl-right { text-align: right; color: #475569; }
+    .repeat-footer-bar {
+      border-top: 0.75px solid #cbd5e1;
+      padding-top: 4px;
+      margin-top: 6px;
+      font-size: 8.2px;
+      color: #64748b;
+      display: flex;
+      justify-content: space-between;
+    }
+    .doc-banner { width: 100%; border-collapse: collapse; margin-bottom: 6px; }
+    .doc-banner td { border: none; vertical-align: top; padding: 0; text-align: center; font-size: 9.8px; }
+    .org-main { font-weight: 700; font-size: 10.2px; text-transform: uppercase; }
+    .org-sub { font-weight: 700; font-size: 9.5px; text-transform: uppercase; }
+    .motto { font-weight: 700; }
+    .form-code { font-style: italic; font-size: 8.8px; color: #475569; margin-top: 2px; }
+    .doc-title-box { text-align: center; margin: 6px 0 8px; }
+    .doc-title { font-size: 13.5px; font-weight: 800; color: #0f172a; }
+    .doc-subtitle { font-size: 10px; font-style: italic; color: #334155; margin-top: 2px; }
+    .info-box {
+      width: 100%;
+      border-collapse: collapse;
+      margin-bottom: 8px;
+      background: #f8fafc;
+      border: 1px solid #cbd5e1;
+    }
+    .info-box td { border: none; padding: 4px 8px; font-size: 9.6px; }
+    .kl-table {
+      width: 100%;
+      border-collapse: collapse;
+      table-layout: fixed;
+      margin-bottom: 9px;
+    }
+    .kl-table thead { display: table-header-group; }
+    .kl-table tr { break-inside: avoid; page-break-inside: avoid; }
+    .kl-table th, .kl-table td {
+      border: 0.75px solid #64748b;
+      padding: 2.5px 2.5px;
+      font-size: 8.4px;
+      word-wrap: break-word;
+      overflow-wrap: break-word;
+      vertical-align: middle;
+    }
+    .kl-table tr.zone-title-row th {
+      background: #1e3a8a;
+      color: #ffffff;
+      text-align: left;
+      font-size: 9.4px;
+      font-weight: 700;
+      padding: 4px 6px;
+    }
+    .kl-table tr.col-header-row th {
+      background: #e2e8f0;
+      color: #0f172a;
+      text-align: center;
+      font-weight: 700;
+      font-size: 8px;
+    }
+    .kl-table tr.subtotal-row td {
+      background: #f1f5f9;
+      font-weight: 700;
+      color: #0f172a;
+    }
+    .ctr { text-align: center; }
+    .txt { text-align: left; }
+    .num { text-align: right; font-variant-numeric: tabular-nums; }
+    .empty-row { text-align: center; font-style: italic; color: #64748b; padding: 5px !important; }
+    .summary-sign-block { break-inside: avoid; page-break-inside: avoid; margin-top: 6px; }
+    .summary-table { width: 100%; border-collapse: collapse; margin-bottom: 10px; }
+    .summary-table th, .summary-table td {
+      border: 0.85px solid #475569;
+      padding: 4px 8px;
+      font-size: 9.6px;
+    }
+    .summary-table th { background: #1e3a8a; color: #ffffff; text-align: left; }
+    .sum-sub td:first-child { padding-left: 20px; color: #334155; }
+    .sum-grand td { background: #fef9c3; font-weight: 800; font-size: 10.6px; color: #713f12; }
+    .date-line { text-align: right; font-style: italic; font-size: 9.8px; margin: 4px 10px 8px 0; }
+    .sign-table { width: 100%; border-collapse: collapse; }
+    .sign-table td { border: none; width: 33.33%; text-align: center; vertical-align: top; padding: 2px 6px; }
+    .sign-role { font-weight: 700; font-size: 9.8px; text-transform: uppercase; }
+    .sign-note { font-style: italic; font-size: 8.8px; color: #475569; margin-top: 2px; }
+    .sign-space { height: 52px; }
+    .sign-name { font-weight: 700; font-size: 10px; }
+    @media print {
+      body { background: #ffffff; padding: 0; }
+      .a4-sheet {
+        max-width: none;
+        padding: 0;
+        box-shadow: none;
+        border-radius: 0;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="a4-sheet">
+    <table class="print-shell">
+      <thead class="repeat-lecturer-head">
+        <tr>
+          <th class="shell-cell">
+            <table class="repeat-lecturer-bar">
+              <tr>
+                <td class="rl-left">ĐẠI HỌC DUY TÂN — ${esc(khoa)}${boMon ? ` • BM: ${esc(boMon)}` : ""}</td>
+                <td class="rl-right">Mẫu KL 01b • Năm học: ${esc(namHoc)}</td>
+              </tr>
+              <tr>
+                <td>Giảng viên: <strong>${esc(hoTen)}</strong> (${esc(maGV)})</td>
+                <td class="rl-right">Tổng giờ qui chuẩn: <strong>${this._pdfFmt(grandTotal)} giờ</strong></td>
+              </tr>
+            </table>
+          </th>
+        </tr>
+      </thead>
+      <tfoot>
+        <tr>
+          <td class="shell-cell">
+            <div class="repeat-footer-bar">
+              <span>Hệ thống Quản lý Kế hoạch Khối lượng DTU • Ngày xuất: ${esc(exportTimestamp)}</span>
+              <span>Mẫu KL 01b (A4 Dọc — Tự co gọn 1 trang)</span>
+            </div>
+          </td>
+        </tr>
+      </tfoot>
+      <tbody>
+        <tr>
+          <td class="shell-cell">
+            <table class="doc-banner">
+              <tr>
+                <td style="width:48%;">
+                  <div class="org-main">TRƯỜNG ĐẠI HỌC DUY TÂN</div>
+                  <div class="org-sub">${esc(khoa)}</div>
+                  ${boMon ? `<div>Bộ môn: ${esc(boMon)}</div>` : ""}
+                </td>
+                <td style="width:52%;">
+                  <div class="org-main">CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM</div>
+                  <div class="motto">Độc lập - Tự do - Hạnh phúc</div>
+                  <div class="form-code">Mẫu KL 01b (Tối ưu A4 Dọc)</div>
+                </td>
+              </tr>
+            </table>
+
+            <div class="doc-title-box">
+              <div class="doc-title">BẢNG KÊ KẾ HOẠCH KHỐI LƯỢNG GIẢNG DẠY VÀ NCKH</div>
+              <div class="doc-subtitle">Năm học: ${esc(namHoc)}</div>
+            </div>
+
+            <table class="info-box">
+              <tr>
+                <td style="width:55%;">Họ và tên Giảng viên: <strong>${esc(hoTen)}</strong></td>
+                <td style="width:45%;">Mã GV (MYDTU): <strong>${esc(maGV)}</strong></td>
+              </tr>
+              <tr>
+                <td>Khoa / Đơn vị: <strong>${esc(khoa)}</strong></td>
+                <td>Bộ môn: <strong>${esc(boMon || "—")}</strong> • Chức vụ: <strong>${esc(chucVu)}</strong></td>
+              </tr>
+            </table>
+
+            <table class="kl-table" data-zone="v1">
+              ${colgroup15}
+              <thead>
+                <tr class="zone-title-row"><th colspan="15">1. Khối lượng giảng dạy lý thuyết, thực hành…</th></tr>
+                <tr class="col-header-row">
+                  <th>STT</th><th>Mã</th><th>Số hiệu</th><th>Mã ghép</th><th>Tên học phần giảng dạy</th>
+                  <th>Khối lớp</th><th>Loại</th><th>HK</th><th>SL SV</th><th>HS lớp</th>
+                  <th>HS môn</th><th>Giờ GD</th><th>QC HK I</th><th>QC HK II</th><th>QC HK Hè</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${v1Rows || emptyRow15}
+                <tr class="subtotal-row">
+                  <td colspan="11" class="txt">TỔNG CỘNG MỤC 1 (${v1.length} lớp)</td>
+                  <td class="num">${this._pdfFmtCompact(totals.v1.gio)}</td>
+                  <td class="num">${this._pdfFmt(totals.v1.hk1)}</td>
+                  <td class="num">${this._pdfFmt(totals.v1.hk2)}</td>
+                  <td class="num">${this._pdfFmt(totals.v1.hkHe)}</td>
+                </tr>
+              </tbody>
+            </table>
+
+            <table class="kl-table" data-zone="v2">
+              ${colgroup15}
+              <thead>
+                <tr class="zone-title-row"><th colspan="15">2. Khối lượng hướng dẫn đồ án; thực tập; đi thực tế…</th></tr>
+                <tr class="col-header-row">
+                  <th>STT</th><th>Mã</th><th>Số hiệu</th><th>Mã ghép</th><th>Tên học phần hướng dẫn</th>
+                  <th>Khối lớp</th><th>Loại</th><th>HK</th><th>Số TC</th><th>ĐVT</th>
+                  <th>Số lượng</th><th>Hệ số</th><th>QC HK I</th><th>QC HK II</th><th>QC HK Hè</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${v2Rows || emptyRow15}
+                <tr class="subtotal-row">
+                  <td colspan="12" class="txt">TỔNG CỘNG MỤC 2 (${v2.length} lớp)</td>
+                  <td class="num">${this._pdfFmt(totals.v2.hk1)}</td>
+                  <td class="num">${this._pdfFmt(totals.v2.hk2)}</td>
+                  <td class="num">${this._pdfFmt(totals.v2.hkHe)}</td>
+                </tr>
+              </tbody>
+            </table>
+
+            <table class="kl-table" data-zone="v3">
+              ${colgroup15}
+              <thead>
+                <tr class="zone-title-row"><th colspan="15">3. Khối lượng chấm bài cuối kỳ</th></tr>
+                <tr class="col-header-row">
+                  <th>STT</th><th>Mã</th><th>Số hiệu</th><th>Mã ghép</th><th>Tên học phần chấm bài</th>
+                  <th>Khối lớp</th><th>Loại</th><th>HK</th><th>Lần thi</th><th>ĐVT</th>
+                  <th>Số lượng</th><th>Hệ số</th><th>QC HK I</th><th>QC HK II</th><th>QC HK Hè</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${v3Rows || emptyRow15}
+                <tr class="subtotal-row">
+                  <td colspan="12" class="txt">TỔNG CỘNG MỤC 3 (${v3.length} mục)</td>
+                  <td class="num">${this._pdfFmt(totals.v3.hk1)}</td>
+                  <td class="num">${this._pdfFmt(totals.v3.hk2)}</td>
+                  <td class="num">${this._pdfFmt(totals.v3.hkHe)}</td>
+                </tr>
+              </tbody>
+            </table>
+
+            <table class="kl-table" data-zone="v4">
+              ${colgroup15}
+              <thead>
+                <tr class="zone-title-row"><th colspan="15">4. Khối lượng ra đề thi</th></tr>
+                <tr class="col-header-row">
+                  <th>STT</th><th>Mã</th><th>Số hiệu</th><th>Mã ghép</th><th>Tên học phần đề thi</th>
+                  <th>Khối lớp</th><th>Loại</th><th>HK</th><th>Lần thi</th><th>ĐVT</th>
+                  <th>Số đề</th><th>Hệ số</th><th>QC HK I</th><th>QC HK II</th><th>QC HK Hè</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${v4Rows || emptyRow15}
+                <tr class="subtotal-row">
+                  <td colspan="12" class="txt">TỔNG CỘNG MỤC 4 (${v4.length} mục)</td>
+                  <td class="num">${this._pdfFmt(totals.v4.hk1)}</td>
+                  <td class="num">${this._pdfFmt(totals.v4.hk2)}</td>
+                  <td class="num">${this._pdfFmt(totals.v4.hkHe)}</td>
+                </tr>
+              </tbody>
+            </table>
+
+            <table class="kl-table" data-zone="v5">
+              <colgroup><col style="width:70%" /><col style="width:10%" /><col style="width:10%" /><col style="width:10%" /></colgroup>
+              <thead>
+                <tr class="zone-title-row"><th colspan="4">5–7. Coi thi, Sinh hoạt khoa/tổ bộ môn &amp; Cố vấn học tập</th></tr>
+                <tr class="col-header-row"><th>Nội dung công tác</th><th>QC HK I</th><th>QC HK II</th><th>QC HK Hè</th></tr>
+              </thead>
+              <tbody>
+                ${v5Rows || '<tr><td colspan="4" class="empty-row">Không có dữ liệu.</td></tr>'}
+                <tr class="subtotal-row">
+                  <td class="txt">TỔNG CỘNG MỤC 5–7</td>
+                  <td class="num">${this._pdfFmt(totals.v5.hk1)}</td>
+                  <td class="num">${this._pdfFmt(totals.v5.hk2)}</td>
+                  <td class="num">${this._pdfFmt(totals.v5.hkHe)}</td>
+                </tr>
+              </tbody>
+            </table>
+
+            <table class="kl-table" data-zone="v6">
+              <colgroup><col style="width:6%" /><col style="width:79%" /><col style="width:15%" /></colgroup>
+              <thead>
+                <tr class="zone-title-row"><th colspan="3">8. Hoạt động khoa học (NCKH)</th></tr>
+                <tr class="col-header-row"><th>STT</th><th>Nội dung hoạt động khoa học</th><th>Giờ qui chuẩn</th></tr>
+              </thead>
+              <tbody>
+                ${v6Rows || '<tr><td colspan="3" class="empty-row">Không có dữ liệu.</td></tr>'}
+                <tr class="subtotal-row">
+                  <td colspan="2" class="txt">TỔNG CỘNG MỤC 8 (NCKH)</td>
+                  <td class="num">${this._pdfFmt(nckhTotal)}</td>
+                </tr>
+              </tbody>
+            </table>
+
+            <div class="summary-sign-block">
+              <table class="summary-table">
+                <tr><th colspan="2">TỔNG HỢP KHỐI LƯỢNG QUI CHUẨN</th></tr>
+                <tr><td style="font-weight:700;">I. KHỐI LƯỢNG GIẢNG DẠY ĐẠI HỌC, CAO ĐẲNG</td><td class="num" style="width:22%; font-weight:700;">${this._pdfFmt(teachingTotal)} giờ</td></tr>
+                <tr class="sum-sub"><td>1. Khối lượng Học kỳ I</td><td class="num">${this._pdfFmt(totalHk1)} giờ</td></tr>
+                <tr class="sum-sub"><td>2. Khối lượng Học kỳ II</td><td class="num">${this._pdfFmt(totalHk2)} giờ</td></tr>
+                <tr class="sum-sub"><td>3. Khối lượng Học kỳ Hè</td><td class="num">${this._pdfFmt(totalHkHe)} giờ</td></tr>
+                <tr><td style="font-weight:700;">II. NGHIÊN CỨU KHOA HỌC (NCKH)</td><td class="num" style="font-weight:700;">${this._pdfFmt(nckhTotal)} giờ</td></tr>
+                <tr class="sum-grand"><td>TỔNG GIỜ QUI CHUẨN (I + II)</td><td class="num">${this._pdfFmt(grandTotal)} giờ</td></tr>
+              </table>
+
+              <div class="date-line">Đà Nẵng, ngày ${dd} tháng ${mm} năm ${yyyy}</div>
+              <table class="sign-table">
+                <tr>
+                  <td>
+                    <div class="sign-role">Người lập biểu</div>
+                    <div class="sign-note">(Ký và ghi rõ họ tên)</div>
+                    <div class="sign-space"></div>
+                    <div class="sign-name">${esc(hoTen)}</div>
+                  </td>
+                  <td>
+                    <div class="sign-role">Trưởng Bộ môn</div>
+                    <div class="sign-note">(Ký và ghi rõ họ tên)</div>
+                    <div class="sign-space"></div>
+                    <div class="sign-name"></div>
+                  </td>
+                  <td>
+                    <div class="sign-role">Trưởng Khoa</div>
+                    <div class="sign-note">(Ký và ghi rõ họ tên)</div>
+                    <div class="sign-space"></div>
+                    <div class="sign-name"></div>
+                  </td>
+                </tr>
+              </table>
+            </div>
+          </td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+</body>
+</html>`;
+  },
+
+  async openSmartPdfPreview(maGVOpt = "") {
+    const dm = window.DetailsModule;
+    const detailsModal = document.getElementById("detailsModal");
+    const isDetailsOpen = Boolean(detailsModal && detailsModal.open && dm && dm.currentMaGV);
+    const user = (window.AuthModule && window.AuthModule.currentUser) || {};
+
+    const targetMaGV = String(maGVOpt || (isDetailsOpen ? dm.currentMaGV : user.maGV) || "").trim();
+    if (!targetMaGV) {
+      window.AppUtils.toast("Không xác định được mã giảng viên để xem bảng kê PDF.", "warning");
       return;
     }
 
-    this.currentDownloadUrl = res.xlsxExportUrl || res.pdfExportUrl || res.sheetUrl || "";
-    const previewUrl = res.fileId
-      ? `https://docs.google.com/spreadsheets/d/${res.fileId}/preview`
-      : res.sheetUrl;
+    const mySeq = (this._pdfPreviewSeq || 0) + 1;
+    this._pdfPreviewSeq = mySeq;
 
-    if (directLink && (res.sheetUrl || previewUrl)) {
-      directLink.href = res.sheetUrl || previewUrl;
-      directLink.hidden = false;
+    const modal = document.getElementById("previewModal");
+    const titleEl = document.getElementById("previewModalTitle");
+    const iframe = document.getElementById("previewIframe");
+    const loadingEl = document.getElementById("previewLoadingState");
+    const directLink = document.getElementById("previewOpenDirectLink");
+    const dlBtn = document.getElementById("btnDownloadSmartPdf");
+
+    if (modal && !modal.open) modal.showModal();
+    if (titleEl) titleEl.textContent = `📄 Xem trước & Xuất PDF Bảng kê (${targetMaGV})`;
+    if (directLink) {
+      directLink.hidden = true;
+      directLink.href = "#";
     }
+    if (dlBtn) {
+      dlBtn.disabled = false;
+      dlBtn.textContent = "📥 Tải file PDF (.pdf)";
+    }
+
+    this._pdfPreviewData = {
+      maGV: targetMaGV,
+      hoTen: "",
+      teacherInfo: null,
+      zones: null,
+      html: "",
+      googleSheetPdfUrl: "",
+      sheetUrl: "",
+      pdfBase64: "",
+      filename: ""
+    };
+    this.currentDownloadUrl = "";
+
+    let hoTen = "";
+    let teacherInfo = null;
+    let zones = null;
+
+    const findTeacherMeta = (code) => {
+      const upper = String(code || "").trim().toUpperCase();
+      const all = (window.TeachersModule && Array.isArray(window.TeachersModule.allTeachers))
+        ? window.TeachersModule.allTeachers
+        : [];
+      const found = all.find(t => String(t.maGV || "").trim().toUpperCase() === upper);
+      if (found) return found;
+      if (String(user.maGV || "").trim().toUpperCase() === upper) return user;
+      return { maGV: code, hoTen: code };
+    };
+
+    if (isDetailsOpen && String(dm.currentMaGV).toUpperCase() === targetMaGV.toUpperCase() && dm.zonesData) {
+      hoTen = dm.currentHoTen || targetMaGV;
+      teacherInfo = { ...findTeacherMeta(targetMaGV), ...(dm.currentTeacherInfo || {}) };
+      zones = dm.zonesData;
+    } else {
+      if (iframe) {
+        iframe.hidden = true;
+        iframe.removeAttribute("srcdoc");
+        iframe.src = "about:blank";
+      }
+      if (loadingEl) {
+        loadingEl.textContent = `⏳ Đang tải dữ liệu bảng kê [${targetMaGV}] để tối ưu PDF A4 Dọc...`;
+        loadingEl.hidden = false;
+      }
+
+      const detailsRes = await window.GasApi.call("getTeacherDetails", { maGV: targetMaGV });
+      if (mySeq !== this._pdfPreviewSeq) return;
+
+      if (!detailsRes || !detailsRes.success) {
+        if (loadingEl) loadingEl.hidden = true;
+        window.AppUtils.toast(detailsRes ? detailsRes.message : "Không tải được chi tiết bảng kê!", "error", 5000);
+        // Nếu không tải được chi tiết để dựng Smart HTML, thử mở fallback PDF từ Google Sheet
+        await this._fetchGoogleSheetPdfMeta(targetMaGV, mySeq);
+        if (this._pdfPreviewData && this._pdfPreviewData.googleSheetPdfUrl) {
+          window.AppUtils.toast("Đang chuyển sang xuất PDF trực tiếp từ Google Sheet...", "info", 4000);
+          window.open(this._pdfPreviewData.googleSheetPdfUrl, "_blank", "noopener,noreferrer");
+        }
+        return;
+      }
+
+      const meta = findTeacherMeta(targetMaGV);
+      hoTen = detailsRes.hoTen || meta.hoTen || targetMaGV;
+      teacherInfo = { ...meta, hoTen };
+      const rawZones = detailsRes.zones || {};
+      zones = {
+        v1: Array.isArray(rawZones.v1) ? rawZones.v1 : [],
+        v2: Array.isArray(rawZones.v2) ? rawZones.v2 : [],
+        v3: Array.isArray(rawZones.v3) ? rawZones.v3 : [],
+        v4: Array.isArray(rawZones.v4) ? rawZones.v4 : [],
+        v5: dm && typeof dm.buildDefaultV5Items === "function" ? dm.buildDefaultV5Items(rawZones.v5 || []) : (rawZones.v5 || []),
+        v6: dm && typeof dm.buildDefaultV6Items === "function" ? dm.buildDefaultV6Items(rawZones.v6 || []) : (rawZones.v6 || [])
+      };
+    }
+
+    const html = this.buildSmartPdfPreviewHtml({
+      maGV: targetMaGV,
+      hoTen,
+      teacherInfo,
+      zones
+    });
+
+    this._pdfPreviewData.hoTen = hoTen;
+    this._pdfPreviewData.teacherInfo = teacherInfo;
+    this._pdfPreviewData.zones = zones;
+    this._pdfPreviewData.html = html;
+
+    if (titleEl) titleEl.textContent = `📄 Bảng kê PDF (A4 Dọc): ${hoTen} (${targetMaGV})`;
+    if (loadingEl) loadingEl.hidden = true;
     if (iframe) {
       iframe.hidden = false;
-      iframe.src = previewUrl;
+      iframe.removeAttribute("src");
+      iframe.srcdoc = html;
     }
+
+    // Nạp nền link fallback Google Sheet PDF (và link mở Sheet chỉ dành cho Quản lý)
+    this._fetchGoogleSheetPdfMeta(targetMaGV, mySeq);
+  },
+
+  async _fetchGoogleSheetPdfMeta(maGV, seq) {
+    try {
+      const res = await window.GasApi.call("previewPersonalReport", { maGV });
+      if (seq && seq !== this._pdfPreviewSeq) return null;
+      if (!res || !res.success || !this._pdfPreviewData) return null;
+
+      this._pdfPreviewData.googleSheetPdfUrl = res.pdfExportUrl || "";
+      this.currentDownloadUrl = res.pdfExportUrl || "";
+
+      const canOpenSheet = this.isCurrentUserManager() && Boolean(res.sheetUrl);
+      this._pdfPreviewData.sheetUrl = canOpenSheet ? res.sheetUrl : "";
+
+      const directLink = document.getElementById("previewOpenDirectLink");
+      if (directLink) {
+        if (canOpenSheet) {
+          directLink.href = res.sheetUrl;
+          directLink.hidden = false;
+        } else {
+          directLink.href = "#";
+          directLink.hidden = true;
+        }
+      }
+      return res;
+    } catch (_) {
+      return null;
+    }
+  },
+
+  openPersonalPreview() {
+    return this.openSmartPdfPreview();
   },
 
   closePersonalPreview() {
     const modal = document.getElementById("previewModal");
     const iframe = document.getElementById("previewIframe");
-    if (iframe) iframe.src = "about:blank";
+    if (iframe) {
+      iframe.removeAttribute("srcdoc");
+      iframe.src = "about:blank";
+    }
     if (modal && modal.open) modal.close();
   },
 
-  downloadPersonalExcel() {
-    if (this.currentDownloadUrl) {
-      window.open(this.currentDownloadUrl, "_blank", "noopener,noreferrer");
-    } else {
-      window.AppUtils.toast("Chưa có đường dẫn tải file Excel từ Google Sheets.", "warning");
+  _triggerBase64PdfDownload(base64Str, filename) {
+    const byteChars = atob(base64Str);
+    const byteNumbers = new Array(byteChars.length);
+    for (let i = 0; i < byteChars.length; i++) {
+      byteNumbers[i] = byteChars.charCodeAt(i);
     }
+    const blob = new Blob([new Uint8Array(byteNumbers)], { type: "application/pdf" });
+    const blobUrl = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = blobUrl;
+    a.download = filename || "BangKe_KL01b.pdf";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(blobUrl), 15000);
   },
 
-  /**
-   * Xuất nhanh file Excel Mẫu KL 01a trực tiếp trên trình duyệt (SheetJS) từ dữ liệu bảng kê đang mở.
-   */
-  exportPersonalExcelLocal() {
-    if (typeof XLSX === "undefined") {
-      window.AppUtils.toast("Thư viện xuất Excel chưa sẵn sàng!", "error");
+  async downloadSmartPdf() {
+    if (this._isExportingPdf) return;
+    const data = this._pdfPreviewData;
+    if (!data || !data.maGV) {
+      window.AppUtils.toast("Chưa có dữ liệu bảng kê để xuất PDF.", "warning");
       return;
     }
-    const dm = window.DetailsModule;
-    if (!dm || !dm.currentMaGV) return;
 
-    const bd = dm.calcKl01Breakdown();
-    const semFn = window.AppUtils.normalizeSemesterKey.bind(window.AppUtils);
-    const info = dm.currentTeacherInfo || {};
+    // Tái sử dụng file PDF đã xuất nếu dữ liệu không đổi trong phiên preview này
+    if (data.pdfBase64 && data.filename) {
+      this._triggerBase64PdfDownload(data.pdfBase64, data.filename);
+      window.AppUtils.toast(`✅ Đã tải file ${data.filename}`, "success");
+      return;
+    }
 
-    const splitSemCols = (qc, hocKy) => {
-      const k = semFn(hocKy);
-      return [k === "hk1" ? qc : "", k === "hk2" ? qc : "", k === "hkHe" ? qc : ""];
-    };
+    const btn = document.getElementById("btnDownloadSmartPdf");
+    this._isExportingPdf = true;
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = "⏳ Đang tạo PDF A4...";
+    }
 
-    const aoa = [
-      [info.khoa || "ĐƠN VỊ", "", "", "", "CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM"],
-      [`BỘ MÔN: ${info.boMon || ""}`, "", "", "", "Độc lập - Tự do - Hạnh phúc"],
-      [],
-      ["KẾ HOẠCH KHỐI LƯỢNG ĐÀO TẠO (Mẫu KL 01a - Xuất nhanh từ Web)"],
-      [`HỌ TÊN GV: ${dm.currentHoTen}`, "", "", `MÃ GV MYDTU: ${dm.currentMaGV}`],
-      [],
-      ["1. Khối lượng giảng dạy lý thuyết, thực hành…"],
-      ["STT", "Mã", "Số hiệu", "Mã ghép", "Tên học phần giảng dạy", "Khối lớp", "Loại hình", "Học kỳ", "SL SV", "Hệ số lớp", "Hệ số môn", "Giờ giảng dạy", "QC HK I", "QC HK II", "QC HK Hè"]
-    ];
+    try {
+      const res = await window.GasApi.call("exportPersonalPdf", {
+        maGV: data.maGV,
+        hoTen: data.hoTen,
+        teacherInfo: data.teacherInfo,
+        zones: data.zones
+      });
 
-    let totalGioV1 = 0;
-    (dm.zonesData.v1 || []).forEach((r, i) => {
-      const qc = dm.calcRowQuyChuan(r, "v1");
-      totalGioV1 += dm.parseNum(r.soGio, 0);
-      aoa.push([
-        i + 1, r.maChu, r.maSo, `${r.maChu}${r.maSo}`, r.tenMon, r.khoiLop, r.loaiLop, r.hocKy,
-        r.soSV, r.heSoLop, r.heSoMon, r.soGio, ...splitSemCols(qc, r.hocKy)
-      ]);
-    });
-    aoa.push(["TỔNG CỘNG VÙNG 1", "", "", "", "", "", "", "", "", "", "", totalGioV1, bd.byZone.v1.hk1, bd.byZone.v1.hk2, bd.byZone.v1.hkHe]);
-    aoa.push([]);
+      if (res && res.googleSheetPdfUrl) {
+        data.googleSheetPdfUrl = res.googleSheetPdfUrl;
+        this.currentDownloadUrl = res.googleSheetPdfUrl;
+      }
 
-    aoa.push(["2. Khối lượng hướng dẫn đồ án; thực tập; đi thực tế…"]);
-    aoa.push(["STT", "Mã", "Số hiệu", "Mã ghép", "Tên học phần hướng dẫn", "Khối lớp", "Loại hình", "Học kỳ", "Số TC", "ĐVT", "Số lượng", "Hệ số TB", "QC HK I", "QC HK II", "QC HK Hè"]);
-    (dm.zonesData.v2 || []).forEach((r, i) => {
-      const qc = dm.calcRowQuyChuan(r, "v2");
-      aoa.push([
-        i + 1, r.maChu, r.maSo, `${r.maChu}${r.maSo}`, r.tenMon, r.khoiLop, r.loaiLop, r.hocKy,
-        r.soTinChi || 0, r.donViTinh || "SV", r.soLuong, r.heSo, ...splitSemCols(qc, r.hocKy)
-      ]);
-    });
-    aoa.push(["TỔNG CỘNG VÙNG 2", "", "", "", "", "", "", "", "", "", "", "", bd.byZone.v2.hk1, bd.byZone.v2.hk2, bd.byZone.v2.hkHe]);
-    aoa.push([]);
+      if (res && res.success && res.pdfBase64 && !res.fallbackOnly) {
+        data.pdfBase64 = res.pdfBase64;
+        data.filename = res.filename || `BangKe_KL01b_${data.maGV}.pdf`;
+        this._triggerBase64PdfDownload(data.pdfBase64, data.filename);
+        window.AppUtils.toast(`✅ Đã tải file PDF tối ưu A4 Dọc: ${data.filename}`, "success", 4500);
+        return;
+      }
 
-    aoa.push(["3. Khối lượng chấm bài"]);
-    aoa.push(["STT", "Mã", "Số hiệu", "Mã ghép", "Tên học phần chấm bài cuối kỳ", "Khối lớp", "Loại hình", "Học kỳ", "Lần thi", "ĐVT", "Số lượng", "Hệ số", "QC HK I", "QC HK II", "QC HK Hè"]);
-    (dm.zonesData.v3 || []).forEach((r, i) => {
-      const qc = dm.calcRowQuyChuan(r, "v3");
-      aoa.push([
-        i + 1, r.maChu, r.maSo, `${r.maChu}${r.maSo}`, r.tenMon, r.khoiLop, r.loaiLop, r.hocKy,
-        r.lanThi || "1", "Bài", r.soLuong, r.heSo, ...splitSemCols(qc, r.hocKy)
-      ]);
-    });
-    aoa.push(["TỔNG CỘNG VÙNG 3", "", "", "", "", "", "", "", "", "", "", "", bd.byZone.v3.hk1, bd.byZone.v3.hk2, bd.byZone.v3.hkHe]);
-    aoa.push([]);
+      // Fallback thông minh sang xuất PDF trực tiếp từ Google Sheet (đã cấu hình A4 dọc, lề hẹp, fitw=true, fzr=true)
+      const fallbackUrl = (res && res.googleSheetPdfUrl) || data.googleSheetPdfUrl;
+      if (fallbackUrl) {
+        window.AppUtils.toast("⚠️ Chuyển sang tải PDF trực tiếp từ Google Sheet (A4 Dọc, lề hẹp, co gọn 1 trang).", "info", 5000);
+        window.open(fallbackUrl, "_blank", "noopener,noreferrer");
+      } else {
+        window.AppUtils.toast("⚠️ Không thể tạo PDF trên máy chủ — đang mở hộp thoại In/Lưu PDF của trình duyệt.", "warning", 5000);
+        this.printSmartPdf();
+      }
+    } catch (err) {
+      const fallbackUrl = data.googleSheetPdfUrl;
+      if (fallbackUrl) {
+        window.AppUtils.toast("⚠️ Lỗi tạo PDF — chuyển sang xuất PDF từ Google Sheet.", "warning", 4500);
+        window.open(fallbackUrl, "_blank", "noopener,noreferrer");
+      } else {
+        this.printSmartPdf();
+      }
+    } finally {
+      this._isExportingPdf = false;
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = "📥 Tải file PDF (.pdf)";
+      }
+    }
+  },
 
-    aoa.push(["4. Khối lượng đề thi"]);
-    aoa.push(["STT", "Mã", "Số hiệu", "Mã ghép", "Đề thi", "Khối lớp", "Loại hình", "Học kỳ", "Lần thi", "ĐVT", "Số lượng", "Hệ số", "QC HK I", "QC HK II", "QC HK Hè"]);
-    (dm.zonesData.v4 || []).forEach((r, i) => {
-      const qc = dm.calcRowQuyChuan(r, "v4");
-      aoa.push([
-        i + 1, r.maChu, r.maSo, `${r.maChu}${r.maSo}`, r.tenMon, r.khoiLop, r.loaiLop, r.hocKy,
-        r.lanThi || "1", "Đề", r.soDe, r.heSo, ...splitSemCols(qc, r.hocKy)
-      ]);
-    });
-    aoa.push(["TỔNG CỘNG VÙNG 4", "", "", "", "", "", "", "", "", "", "", "", bd.byZone.v4.hk1, bd.byZone.v4.hk2, bd.byZone.v4.hkHe]);
-    aoa.push([]);
+  printSmartPdf() {
+    const iframe = document.getElementById("previewIframe");
+    try {
+      if (iframe && iframe.contentWindow) {
+        iframe.contentWindow.focus();
+        iframe.contentWindow.print();
+        return;
+      }
+    } catch (_) {}
 
-    aoa.push(["5–7. Coi thi, Sinh hoạt khoa/BM & Cố vấn học tập", "", "", "", "", "", "", "", "", "", "", "", "HK I", "HK II", "HK Hè"]);
-    (dm.zonesData.v5 || []).forEach(r => {
-      aoa.push([r.tenMon, "", "", "", "", "", "", "", "", "", "", "", r.hocKy1 || 0, r.hocKy2 || 0, r.hasSummer ? (r.hocKyHe || 0) : ""]);
-    });
-    aoa.push([]);
+    if (this._pdfPreviewData && this._pdfPreviewData.html) {
+      const win = window.open("", "_blank");
+      if (win) {
+        win.document.open();
+        win.document.write(this._pdfPreviewData.html);
+        win.document.close();
+        setTimeout(() => {
+          try { win.focus(); win.print(); } catch (_) {}
+        }, 300);
+        return;
+      }
+    }
 
-    aoa.push(["8. Hoạt động khoa học", "", "", "", "", "", "", "", "", "", "", "", "", "QUI CHUẨN"]);
-    (dm.zonesData.v6 || []).forEach(r => {
-      aoa.push([r.stt, r.tenMon, "", "", "", "", "", "", "", "", "", "", "", dm.calcRowQuyChuan(r, "v6")]);
-    });
-    aoa.push(["TỔNG CỘNG NCKH", "", "", "", "", "", "", "", "", "", "", "", "", bd.nckhTotal]);
-    aoa.push([]);
+    this.openGoogleSheetPdfFallback();
+  },
 
-    aoa.push(["I. KHỐI LƯỢNG GIẢNG DẠY ĐẠI HỌC, CAO ĐẲNG:", "", "", "", bd.teachingTotal]);
-    aoa.push(["   1. KHỐI LƯỢNG HKI:", "", "", "", bd.hk1]);
-    aoa.push(["   2. KHỐI LƯỢNG HKII:", "", "", "", bd.hk2]);
-    aoa.push(["   3. KHỐI LƯỢNG HK HÈ:", "", "", "", bd.hkHe]);
-    aoa.push(["II. NGHIÊN CỨU KHOA HỌC:", "", "", "", bd.nckhTotal]);
-    aoa.push(["TỔNG QUI CHUẨN:", "", "", "", bd.grandTotal]);
+  async openGoogleSheetPdfFallback() {
+    const data = this._pdfPreviewData;
+    const maGV = (data && data.maGV) || (window.DetailsModule && window.DetailsModule.currentMaGV) || (window.AuthModule && window.AuthModule.currentUser && window.AuthModule.currentUser.maGV);
+    if (!maGV) return;
 
-    const ws = XLSX.utils.aoa_to_sheet(aoa);
-    ws["!cols"] = [
-      { wch: 6 }, { wch: 10 }, { wch: 8 }, { wch: 12 }, { wch: 36 },
-      { wch: 12 }, { wch: 8 }, { wch: 8 }, { wch: 8 }, { wch: 9 },
-      { wch: 10 }, { wch: 12 }, { wch: 10 }, { wch: 10 }, { wch: 10 }
-    ];
+    let pdfUrl = (data && data.googleSheetPdfUrl) || this.currentDownloadUrl || "";
+    if (!pdfUrl) {
+      const res = await this._fetchGoogleSheetPdfMeta(maGV, this._pdfPreviewSeq);
+      pdfUrl = (res && res.pdfExportUrl) || "";
+    }
 
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, "Mau_KL01a");
-    const safeName = String(dm.currentHoTen || dm.currentMaGV).replace(/[\\/:*?"<>|]/g, "_");
-    XLSX.writeFile(wb, `KL01a_${safeName}_${dm.currentMaGV}.xlsx`);
-    window.AppUtils.toast("Đã xuất file Excel Mẫu KL 01a thành công!", "success");
+    if (pdfUrl) {
+      window.open(pdfUrl, "_blank", "noopener,noreferrer");
+      window.AppUtils.toast("📑 Đang mở lệnh xuất PDF từ Google Sheet (A4 Dọc, lề hẹp, co gọn 1 trang).", "info", 4000);
+    } else {
+      window.AppUtils.toast("Không tìm thấy file Google Sheet cá nhân để xuất PDF dự phòng.", "warning", 4500);
+    }
+  },
+
+  async openCurrentTeacherSheet() {
+    if (!this.isCurrentUserManager()) {
+      window.AppUtils.toast("Chức năng mở Google Sheet gốc chỉ dành cho cấp Quản lý. Giảng viên vui lòng dùng Xem/Tải PDF.", "info", 4500);
+      return;
+    }
+    const maGV = (window.DetailsModule && window.DetailsModule.currentMaGV) || "";
+    if (!maGV) return;
+    const res = await window.GasApi.call("previewPersonalReport", { maGV });
+    if (res && res.success && res.sheetUrl) {
+      window.open(res.sheetUrl, "_blank", "noopener,noreferrer");
+    } else {
+      window.AppUtils.toast(res ? res.message : "Không tìm thấy link Google Sheet của giảng viên này!", "warning");
+    }
   },
 
   /**
-   * Xuất danh sách giảng viên đang lọc ra file Excel tổng hợp nhanh (Mẫu KL 04 tóm tắt).
+   * Xuất danh sách giảng viên đang lọc ra file Excel tổng hợp nhanh (Mẫu KL 04 tóm tắt - chỉ Quản lý).
    */
   exportFilteredTeachersExcel() {
+    if (!this.isCurrentUserManager()) {
+      window.AppUtils.toast("Chức năng xuất Excel danh sách tổng hợp chỉ dành cho cấp Quản lý.", "warning");
+      return;
+    }
     if (typeof XLSX === "undefined") {
       window.AppUtils.toast("Thư viện xuất Excel chưa sẵn sàng!", "error");
       return;
@@ -866,13 +1670,16 @@ window.ReportsModule = {
   },
 
   async openLatestReportLink() {
+    if (!this.isCurrentUserManager()) {
+      return this.openSmartPdfPreview();
+    }
     const user = window.AuthModule.currentUser || {};
     const res = await window.GasApi.call("getPersonalReportLink", { maGV: user.maGV });
-    const targetUrl = res && (res.sheetUrl || res.pdfExportUrl);
+    const targetUrl = res && res.sheetUrl;
     if (res && res.success && targetUrl) {
       window.open(targetUrl, "_blank", "noopener,noreferrer");
     } else {
-      window.AppUtils.toast(res ? res.message : "Không tìm thấy link bảng kê cá nhân!", "warning");
+      window.AppUtils.toast(res ? res.message : "Không tìm thấy link Google Sheet cá nhân!", "warning");
     }
   }
 };

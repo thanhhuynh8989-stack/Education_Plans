@@ -8,7 +8,8 @@ window.GasApi = {
     "startBatchStatistics",
     "importTkbData",
     "saveTeacherDetails",
-    "previewPersonalReport"
+    "previewPersonalReport",
+    "exportPersonalPdf"
   ]),
   _safeRetryActions: new Set([
     "getAccessibleTeachers",
