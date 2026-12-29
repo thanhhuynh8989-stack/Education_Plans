@@ -7,6 +7,8 @@ window.TeachersModule = {
   globalIsMasterLocked: false,
   _isSyncing: false,
   _eventsBound: false,
+  _loadSeq: 0,
+  _activeLoadController: null,
 
   init() {
     if (this._eventsBound) return;
@@ -37,6 +39,12 @@ window.TeachersModule = {
     const container = document.getElementById("teachersListContainer");
     if (container) {
       container.addEventListener("click", (e) => {
+        const retryBtn = e.target.closest("[data-action='retry-load-teachers']");
+        if (retryBtn) {
+          this.reloadTeachersList({ force: true });
+          return;
+        }
+
         const detailBtn = e.target.closest("[data-action='open-details']");
         if (detailBtn) {
           const maGV = detailBtn.dataset.magv || "";
@@ -52,6 +60,54 @@ window.TeachersModule = {
           this.handleToggleLockClick(lockBtn);
         }
       });
+    }
+  },
+
+  /**
+   * Ẩn/hiện bộ lọc Tab 1 theo đúng phân cấp chức vụ:
+   * - LECTURER (GV thường): Ẩn toàn bộ khối bộ lọc (chỉ giữ nút Làm mới & Mở File Bảng kê cá nhân)
+   * - DEPT (TBM / PBM)    : Chỉ hiện Tìm GV + Bộ lọc trạng thái (ẩn Khoa, Bộ môn, Sắp xếp)
+   * - FACULTY (TK / PK)   : Hiện Tìm GV + Bộ lọc Bộ môn + Trạng thái + Sắp xếp (ẩn Khoa)
+   * - SCHOOL (HT / PHT) & ADMIN: Hiện đầy đủ Tìm GV + Khoa + Bộ môn + Trạng thái + Sắp xếp
+   */
+  applyRoleFilterVisibility() {
+    const scope = (window.AuthModule && typeof window.AuthModule.getRoleScope === "function")
+      ? window.AuthModule.getRoleScope()
+      : "LECTURER";
+
+    const filtersWrap = document.getElementById("teachersSearchFilters");
+    const searchInput = document.getElementById("teacherSearchInput");
+    const selKhoa = document.getElementById("filterKhoaSelect");
+    const selBm = document.getElementById("filterBoMonSelect");
+    const selStatus = document.getElementById("filterStatusSelect");
+    const selSort = document.getElementById("sortTeachersSelect");
+
+    const showAnyFilter = scope !== "LECTURER";
+    const showKhoa = scope === "ADMIN" || scope === "SCHOOL";
+    const showBoMon = showKhoa || scope === "FACULTY";
+    const showStatus = scope !== "LECTURER";
+    const showSort = showBoMon;
+
+    if (filtersWrap) filtersWrap.hidden = !showAnyFilter;
+    if (searchInput) {
+      searchInput.hidden = !showAnyFilter;
+      if (!showAnyFilter) searchInput.value = "";
+    }
+    if (selKhoa) {
+      selKhoa.hidden = !showKhoa;
+      if (!showKhoa) selKhoa.value = "";
+    }
+    if (selBm) {
+      selBm.hidden = !showBoMon;
+      if (!showBoMon) selBm.value = "";
+    }
+    if (selStatus) {
+      selStatus.hidden = !showStatus;
+      if (!showStatus) selStatus.value = "";
+    }
+    if (selSort) {
+      selSort.hidden = !showSort;
+      if (!showSort) selSort.value = "default";
     }
   },
 
@@ -83,41 +139,92 @@ window.TeachersModule = {
 
   async initStartupData() {
     this.init();
-    await Promise.all([
-      this.checkMasterLockOnStartup(),
-      this.reloadTeachersList()
-    ]);
-    // Đảm bảo UI phản ánh chính xác trạng thái Master Lock sau khi cả hai lời gọi hoàn tất
-    if (this.allTeachers.length > 0) {
-      this.filterTeachers();
-    }
+    this.applyRoleFilterVisibility();
+    // Chỉ gọi 1 request getAccessibleTeachers (backend trả kèm isMasterLocked + roleScope),
+    // tránh bắn 2 request song song lúc mở app gây nghẽn/timeout trên mạng di động!
+    await this.reloadTeachersList({ force: true });
   },
 
-  async reloadTeachersList() {
+  async reloadTeachersList(options = {}) {
     this.init();
+    this.applyRoleFilterVisibility();
+
+    // Hủy ngay lượt tải cũ đang bị treo nếu người dùng chủ động bấm Làm mới / Thử lại
+    if (this._activeLoadController) {
+      try { this._activeLoadController.abort(); } catch (_) {}
+      this._activeLoadController = null;
+    }
+
+    const mySeq = ++this._loadSeq;
+    const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+    this._activeLoadController = controller;
+
     const container = document.getElementById("teachersListContainer");
-    if (container && this.allTeachers.length === 0) {
-      container.innerHTML = '<div class="loading-placeholder">⏳ Đang tải danh sách giảng viên...</div>';
+    const reloadBtn = document.getElementById("btnReloadTeachers");
+    if (reloadBtn) {
+      reloadBtn.disabled = true;
+      reloadBtn.textContent = "⏳ Đang tải...";
     }
-
-    const res = await window.GasApi.call("getAccessibleTeachers", {});
-    if (!res || !res.success) {
-      const msg = window.AppUtils.escapeHtml(res ? res.message : "Lỗi tải danh sách!");
-      if (container) {
-        container.innerHTML = `<div class="error-state-box">❌ ${msg}</div>`;
+    if (container && (this.allTeachers.length === 0 || options.force)) {
+      if (this.allTeachers.length === 0) {
+        container.innerHTML = '<div class="loading-placeholder">⏳ Đang tải danh sách giảng viên...</div>';
       }
-      return [];
     }
 
-    const rawList = res.teachers || res.data || [];
-    this.allTeachers = rawList.map(t => ({
-      ...t,
-      isLocked: this.parseBool(t.isLocked ?? t.locked ?? t.isTeacherLocked)
-    }));
-    this.populateFilterDropdowns();
-    this.updateTeachersDatalist();
-    this.filterTeachers();
-    return this.allTeachers;
+    try {
+      const res = await window.GasApi.call("getAccessibleTeachers", {}, {
+        signal: controller ? controller.signal : undefined
+      });
+
+      // Bỏ qua kết quả trễ của lượt tải cũ (chống race condition ghi đè lỗi lên dữ liệu mới!)
+      if (mySeq !== this._loadSeq || (res && res.aborted)) {
+        return this.allTeachers;
+      }
+
+      if (!res || !res.success) {
+        const msg = window.AppUtils.escapeHtml(res ? res.message : "Lỗi tải danh sách!");
+        if (this.allTeachers.length > 0) {
+          // Đã có dữ liệu trước đó -> giữ nguyên giao diện đang xem và chỉ hiện toast báo lỗi
+          window.AppUtils.toast("❌ " + (res ? res.message : "Không thể làm mới danh sách!"), "error", 5000);
+        } else if (container) {
+          container.innerHTML = `
+            <div class="error-state-box">
+              <div style="margin-bottom:10px;">❌ ${msg}</div>
+              <button type="button" class="btn-primary btn-sm" data-action="retry-load-teachers">
+                🔄 Thử lại ngay
+              </button>
+            </div>
+          `;
+        }
+        return [];
+      }
+
+      if (res.roleScope && window.AuthModule && window.AuthModule.currentUser) {
+        window.AuthModule.currentUser.roleScope = res.roleScope;
+        this.applyRoleFilterVisibility();
+      }
+      if (res.isMasterLocked !== undefined) {
+        this.updateMasterLockUI(res.isMasterLocked);
+      }
+
+      const rawList = res.teachers || res.data || [];
+      this.allTeachers = rawList.map(t => ({
+        ...t,
+        isLocked: this.parseBool(t.isLocked ?? t.locked ?? t.isTeacherLocked)
+      }));
+      this.populateFilterDropdowns();
+      this.updateTeachersDatalist();
+      this.filterTeachers();
+      return this.allTeachers;
+    } finally {
+      if (mySeq === this._loadSeq) {
+        this._activeLoadController = null;
+        if (reloadBtn) {
+          reloadBtn.disabled = false;
+          reloadBtn.textContent = "🔄 Làm mới";
+        }
+      }
+    }
   },
 
   populateFilterDropdowns() {

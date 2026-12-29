@@ -2,8 +2,8 @@
 // 02_Teachers_Lock.gs - DANH SÁCH GIẢNG VIÊN, KHÓA MASTER & KHÓA CÁ NHÂN
 // ============================================================================
 
-function getTeacherConfigMap() {
-  const accounts = loadAccountsFromSetDtu();
+function getTeacherConfigMap(preloadedAccounts, preloadedCfgSnap) {
+  const accounts = preloadedAccounts || loadAccountsFromSetDtu();
   const map = {};
 
   // 1. Nạp trước từ DS_GV (Cột T: File thống kê, Cột Q: Tổng giờ quy chuẩn, Cột X: Trạng thái, Cột Z: Khóa)
@@ -21,6 +21,33 @@ function getTeacherConfigMap() {
   });
 
   // 2. Bổ sung trạng thái khóa (và link dự phòng nếu có) từ sheet CONFIG (M2:P...)
+  if (preloadedCfgSnap && preloadedCfgSnap.teacherMap) {
+    Object.keys(preloadedCfgSnap.teacherMap).forEach(normKey => {
+      const cfg = preloadedCfgSnap.teacherMap[normKey];
+      // Tìm key tương ứng trong map (so khớp theo normalizeMaGV_)
+      const matchedKey = Object.keys(map).find(k => normalizeMaGV_(k) === normKey) || normKey.toUpperCase();
+      if (!map[matchedKey]) {
+        map[matchedKey] = {
+          dsGvRowIndex: null,
+          configRowIndex: cfg.rowIndex,
+          fileUrl: cfg.fileUrl || "",
+          fileId: cfg.fileId || "",
+          isLocked: Boolean(cfg.isLocked),
+          trangThai: "",
+          gioQuyChuan: Number(cfg.gioQuyChuan || 0)
+        };
+      } else {
+        map[matchedKey].configRowIndex = cfg.rowIndex;
+        map[matchedKey].isLocked = Boolean(map[matchedKey].isLocked || cfg.isLocked);
+        if (!map[matchedKey].fileId && cfg.fileId) {
+          map[matchedKey].fileId = cfg.fileId;
+          map[matchedKey].fileUrl = cfg.fileUrl;
+        }
+      }
+    });
+    return map;
+  }
+
   const ss = getMasterSpreadsheet();
   const cfgSheet = ss.getSheetByName(APP_CFG.SHEET_CONFIG);
   if (cfgSheet && cfgSheet.getLastRow() >= 2) {
@@ -56,21 +83,34 @@ function getTeacherConfigMap() {
 }
 
 function handleGetAccessibleTeachers(user) {
+  // Đọc DS_GV đúng 1 lần và MASTER!CONFIG đúng 1 lần (trước đây đọc 6 lần gây chậm/timeout trên mạng di động!)
   const setDtuAccounts = loadAccountsFromSetDtu();
-  const cfgMap = getTeacherConfigMap();
-  const masterStatus = handleGetMasterLockStatus();
+  const ssMaster = getMasterSpreadsheet();
+  const cfgSheet = ssMaster.getSheetByName(APP_CFG.SHEET_CONFIG);
+  const cfgSnap = readMasterConfigSnapshot_(cfgSheet);
+  const cfgMap = getTeacherConfigMap(setDtuAccounts, cfgSnap);
+
+  const scope = user.roleScope || resolveRoleScope_(user.kyHieuCV, user.chucVu, user.role);
+  const userMaUpper = String(user.maGV || "").trim().toUpperCase();
+  const userKhoa = String(user.khoa || "").trim();
+  const userBoMon = String(user.boMon || "").trim();
 
   let filtered = setDtuAccounts;
-  if (!user.isAdmin) {
-    if (user.isManager) {
-      filtered = setDtuAccounts.filter(a =>
-        (user.boMon && a.boMon === user.boMon) ||
-        (user.khoa && a.khoa === user.khoa) ||
-        a.maGV.toUpperCase() === user.maGV.toUpperCase()
-      );
-    } else {
-      filtered = setDtuAccounts.filter(a => a.maGV.toUpperCase() === user.maGV.toUpperCase());
-    }
+  if (scope === "ADMIN" || scope === "SCHOOL" || user.isAdmin) {
+    filtered = setDtuAccounts;
+  } else if (scope === "FACULTY") {
+    filtered = setDtuAccounts.filter(a =>
+      (userKhoa && String(a.khoa || "").trim() === userKhoa) ||
+      a.maGV.toUpperCase() === userMaUpper
+    );
+  } else if (scope === "DEPT") {
+    filtered = setDtuAccounts.filter(a =>
+      (userBoMon && String(a.boMon || "").trim() === userBoMon) ||
+      (!userBoMon && userKhoa && String(a.khoa || "").trim() === userKhoa) ||
+      a.maGV.toUpperCase() === userMaUpper
+    );
+  } else {
+    filtered = setDtuAccounts.filter(a => a.maGV.toUpperCase() === userMaUpper);
   }
 
   const teachers = filtered.map(a => {
@@ -88,7 +128,12 @@ function handleGetAccessibleTeachers(user) {
     };
   });
 
-  return { success: true, isMasterLocked: Boolean(masterStatus.isLocked), teachers: teachers };
+  return {
+    success: true,
+    isMasterLocked: Boolean(cfgSnap.isMasterLocked),
+    roleScope: scope,
+    teachers: teachers
+  };
 }
 
 function handleGetMasterLockStatus() {

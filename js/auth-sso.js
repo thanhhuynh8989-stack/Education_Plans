@@ -405,32 +405,58 @@ window.AuthModule = {
     }
   },
 
+  getRoleScope(userObj = this.currentUser) {
+    const safeObj = userObj || {};
+    if (safeObj.isAdmin === true) return "ADMIN";
+    const explicit = String(safeObj.roleScope || "").trim().toUpperCase();
+    if (["ADMIN", "SCHOOL", "FACULTY", "DEPT", "LECTURER"].includes(explicit)) {
+      return explicit;
+    }
+
+    const combined = [safeObj.kyHieuCV, safeObj.kyHieuChucVu, safeObj.chucVu, safeObj.role]
+      .filter(Boolean)
+      .join(" ")
+      .trim()
+      .toUpperCase();
+    const tokens = combined.split(/[^A-ZÀ-Ỹ0-9]+/).filter(Boolean);
+    const hasToken = (arr) => arr.some(t => tokens.includes(t));
+    const hasPhrase = (arr) => arr.some(p => combined.includes(p));
+
+    if (hasToken(["ADMIN", "SUPERADMIN", "PDT"]) || hasPhrase(["PHÒNG ĐÀO TẠO", "PHONG DAO TAO"])) {
+      return "ADMIN";
+    }
+    if (hasToken(["HT", "PHT", "BGH", "GD", "PGD"]) || hasPhrase(["HIỆU TRƯỞNG", "HIEU TRUONG", "PHÓ HIỆU TRƯỞNG", "BAN GIÁM HIỆU", "GIÁM ĐỐC", "PHÓ GIÁM ĐỐC"])) {
+      return "SCHOOL";
+    }
+    if (hasToken(["TK", "PK", "PTK", "CNK", "PCNK", "QTK"]) || hasPhrase(["TRƯỞNG KHOA", "TRUONG KHOA", "PHÓ KHOA", "PHO KHOA", "PHÓ TRƯỞNG KHOA", "CHỦ NHIỆM KHOA", "QUYỀN TRƯỞNG KHOA"])) {
+      return "FACULTY";
+    }
+    if (hasToken(["TBM", "PBM", "PTBM", "MANAGER"]) || hasPhrase(["TRƯỞNG BỘ MÔN", "TRUONG BO MON", "PHÓ BỘ MÔN", "PHO BO MON", "QUẢN LÝ", "QUAN LY"])) {
+      return "DEPT";
+    }
+    if (safeObj.isManager === true) {
+      return "DEPT";
+    }
+    return "LECTURER";
+  },
+
   normalizeUserRoles(userObj) {
     const safeObj = userObj || {};
-    const roleUpper = String(safeObj.role || safeObj.chucVu || safeObj.kyHieuChucVu || "").trim().toUpperCase();
-    const isAdmin = Boolean(
-      safeObj.isAdmin === true ||
-      ["ADMIN", "PDT", "PHÒNG ĐÀO TẠO", "PHONG DAO TAO", "SUPERADMIN"].some(r => roleUpper.includes(r))
-    );
-    const isManagerByTitle = [
-      "TBM", "TK", "PK", "PTK", "CNK", "PCNK",
-      "TRƯỞNG BỘ MÔN", "TRUONG BO MON",
-      "TRƯỞNG KHOA", "TRUONG KHOA",
-      "PHÓ KHOA", "PHO KHOA",
-      "PHÓ TRƯỞNG KHOA", "PHO TRUONG KHOA",
-      "QUẢN LÝ", "QUAN LY", "MANAGER"
-    ].some(r => roleUpper === r || roleUpper.includes(r));
+    const roleScope = this.getRoleScope(safeObj);
+    const isAdmin = roleScope === "ADMIN";
+    const isManager = roleScope !== "LECTURER";
 
     return {
       ...safeObj,
       role: safeObj.role || safeObj.chucVu || (isAdmin ? "ADMIN" : "GV"),
+      roleScope: roleScope,
       isAdmin: isAdmin,
-      isManager: Boolean(safeObj.isManager || isAdmin || isManagerByTitle)
+      isManager: isManager
     };
   },
 
   /**
-   * Chỉ cấp quản lý (TBM, TK, PK, ADMIN) mới được duyệt lớp ngoài danh mục TKB lên TKB nguồn.
+   * Chỉ cấp quản lý (TBM, TK, PK, HT, PHT, ADMIN) mới được duyệt lớp ngoài danh mục TKB lên TKB nguồn.
    */
   canApproveNonTkbClasses(userObj = this.currentUser) {
     const u = this.normalizeUserRoles(userObj || {});
@@ -438,7 +464,7 @@ window.AuthModule = {
   },
 
   /**
-   * Phương án B: Khóa hẳn ô Hệ số môn/Hệ số đối với GV thường; chỉ TBM, TK, PK, ADMIN mới được chỉnh sửa.
+   * Phương án B: Khóa hẳn ô Hệ số môn/Hệ số đối với GV thường; chỉ cấp quản lý mới được chỉnh sửa.
    */
   canEditCourseFactor(userObj = this.currentUser) {
     const u = this.normalizeUserRoles(userObj || {});
@@ -498,6 +524,10 @@ window.AuthModule = {
     document.querySelectorAll(".admin-only").forEach(el => {
       el.hidden = !userObj.isAdmin;
     });
+
+    if (window.TeachersModule && typeof window.TeachersModule.applyRoleFilterVisibility === "function") {
+      window.TeachersModule.applyRoleFilterVisibility();
+    }
 
     if (window.AppMain && typeof window.AppMain.switchTab === "function") {
       window.AppMain.switchTab("tab-teachers");
