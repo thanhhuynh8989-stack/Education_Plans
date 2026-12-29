@@ -8,7 +8,7 @@
   <meta name="description" content="Hệ thống Quản lý & Thống kê Kế hoạch Khối lượng Đào tạo Đại học Duy Tân (Mẫu KL 01a – KL 04)">
   <title>Hệ Thống Quản Lý Khối Lượng Giảng Dạy - DTU</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%231a56db'/%3E%3Ctext x='50%25' y='54%25' dominant-baseline='middle' text-anchor='middle' font-size='36'%3E%F0%9F%8E%93%3C/text%3E%3C/svg%3E">
-  <link rel="stylesheet" href="css/style.css?v=29">
+  <link rel="stylesheet" href="css/style.css?v=30">
   <script async src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 </head>
 <body>
@@ -606,19 +606,19 @@
     </div>
   </dialog>
 
-  <!-- MODAL XEM TRƯỚC & XUẤT PDF THÔNG MINH BẢNG KÊ CÁ NHÂN (A4 DỌC) -->
+  <!-- MODAL XEM TRƯỚC & XUẤT PDF NGUYÊN MẪU GOOGLE SHEET (A4 DỌC) -->
   <dialog id="previewModal" class="app-dialog dialog-xl" aria-labelledby="previewModalTitle" closedby="any">
     <div class="modal-shell">
       <div class="modal-header">
-        <h1 id="previewModalTitle" class="modal-title">📄 Xem trước &amp; Xuất PDF Bảng kê (A4 Dọc)</h1>
+        <h1 id="previewModalTitle" class="modal-title">📄 Xem trước &amp; Xuất PDF Bảng kê (Mẫu Google Sheet)</h1>
         <div class="modal-header-actions">
           <button type="button" id="btnDownloadSmartPdf" class="btn-success" onclick="window.ReportsModule.downloadSmartPdf()">
             📥 Tải file PDF (.pdf)
           </button>
           <button type="button" id="btnPrintSmartPdf" class="btn-secondary" onclick="window.ReportsModule.printSmartPdf()">
-            🖨️ In / Lưu PDF
+            🖨️ In / Mở PDF
           </button>
-          <button type="button" id="btnGoogleSheetPdfFallback" class="btn-outline" title="Lệnh xuất PDF dự phòng trực tiếp từ Google Sheet (A4 dọc, lề hẹp, co gọn 1 trang)" onclick="window.ReportsModule.openGoogleSheetPdfFallback()">
+          <button type="button" id="btnGoogleSheetPdfFallback" class="btn-outline" title="Lệnh in / xuất PDF dự phòng trực tiếp từ Google Sheet (A4 dọc, lề hẹp, vừa trang ngang)" onclick="window.ReportsModule.openGoogleSheetPdfFallback()">
             📑 PDF Google Sheet
           </button>
           <a id="previewOpenDirectLink" class="btn-outline manager-only" href="#" target="_blank" rel="noopener noreferrer" hidden>↗️ Mở Google Sheet</a>
@@ -627,28 +627,28 @@
       </div>
       <div class="modal-body preview-body">
         <div class="pdf-preview-info-bar">
-          <span>✨ Định dạng PDF tối ưu (Mẫu KL 01b)</span>
-          <div class="pdf-preview-badges">
-            <span class="pdf-opt-badge">A4 Dọc</span>
-            <span class="pdf-opt-badge">Lề hẹp • Gọn 1 trang ngang</span>
-            <span class="pdf-opt-badge">Tự ẩn dòng trống</span>
-            <span class="pdf-opt-badge">Lặp tiêu đề GV &amp; từng vùng khi sang trang</span>
+          <span id="pdfPreviewSummaryText">✨ Xuất nguyên mẫu Google Sheet (KL 01a)</span>
+          <div class="pdf-preview-badges" id="pdfPreviewBadges">
+            <span class="pdf-opt-badge">A4 Dọc • Scale vừa trang</span>
+            <span class="pdf-opt-badge">Lề hẹp • Ẩn dòng trống</span>
+            <span class="pdf-opt-badge">Lặp thông tin GV (dòng 1–9)</span>
           </div>
         </div>
-        <div id="previewLoadingState" class="loading-placeholder" hidden>⏳ Đang tạo bản xem trước PDF A4 Dọc...</div>
-        <iframe id="previewIframe" class="preview-iframe" title="Bản xem trước PDF bảng kê cá nhân"></iframe>
+        <div id="previewLoadingState" class="loading-placeholder" hidden>⏳ Đang xử lý mẫu Google Sheet (ẩn dòng trống, căn lề A4 Dọc) và xuất PDF...</div>
+        <div id="previewFallbackState" class="pdf-fallback-panel" hidden></div>
+        <iframe id="previewIframe" class="preview-iframe" title="Bản xem trước PDF nguyên mẫu Google Sheet"></iframe>
       </div>
     </div>
   </dialog>
 
-  <script src="js/config.js?v=29"></script>
-  <script src="js/utils.js?v=29"></script>
-  <script src="js/api.js?v=29"></script>
-  <script src="js/auth-sso.js?v=29"></script>
-  <script src="js/teachers-ui.js?v=29"></script>
-  <script src="js/details-modal.js?v=29"></script>
-  <script src="js/courses-dmhp.js?v=29"></script>
-  <script src="js/reports-upload.js?v=29"></script>
-  <script src="js/main.js?v=29"></script>
+  <script src="js/config.js?v=30"></script>
+  <script src="js/utils.js?v=30"></script>
+  <script src="js/api.js?v=30"></script>
+  <script src="js/auth-sso.js?v=30"></script>
+  <script src="js/teachers-ui.js?v=30"></script>
+  <script src="js/details-modal.js?v=30"></script>
+  <script src="js/courses-dmhp.js?v=30"></script>
+  <script src="js/reports-upload.js?v=30"></script>
+  <script src="js/main.js?v=30"></script>
 </body>
 </html>

@@ -609,6 +609,9 @@ window.AuthModule = {
       window.DetailsModule.specialRulesLoaded = false;
     }
     if (window.ReportsModule) {
+      if (typeof window.ReportsModule._revokePdfBlobUrl === "function") {
+        window.ReportsModule._revokePdfBlobUrl();
+      }
       window.ReportsModule._pdfPreviewData = null;
       window.ReportsModule.currentDownloadUrl = "";
       window.ReportsModule._isExportingPdf = false;
