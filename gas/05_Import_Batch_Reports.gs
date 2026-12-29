@@ -193,7 +193,7 @@ function handleGetQueueStatus(payload) {
   return { success: true, data: JSON.parse(raw) };
 }
 
-function buildGoogleSheetPdfExportUrl_(fileId, sheetGid, lastPrintRow) {
+function buildGoogleSheetPdfExportUrl_(fileId, sheetGid, lastPrintRow, includeRange) {
   if (!fileId) return "";
   const r2 = Math.max(20, Math.min(400, Number(lastPrintRow) || 282));
   const params = [
@@ -213,12 +213,13 @@ function buildGoogleSheetPdfExportUrl_(fileId, sheetGid, lastPrintRow) {
     "left_margin=0.20",
     "right_margin=0.20",
     "horizontal_alignment=CENTER",
-    "vertical_alignment=TOP",
-    "r1=0",
-    "r2=" + r2,
-    "c1=0",
-    "c2=15"
+    "vertical_alignment=TOP"
   ];
+  // Lưu ý: Google Sheets chỉ lặp frozen rows (fzr=true) khi KHÔNG truyền r1/r2/c1/c2 (chế độ Current Sheet).
+  // Trên sheet tạm (__PDF_TMP_), ta đã ẩn sẵn cột P..Z và các dòng thừa dưới lastPrintRow nên KHÔNG truyền r1/r2/c1/c2.
+  if (includeRange) {
+    params.push("r1=0", "r2=" + r2, "c1=0", "c2=15");
+  }
   if (sheetGid !== undefined && sheetGid !== null && String(sheetGid) !== "") {
     params.push("gid=" + encodeURIComponent(String(sheetGid)));
   }
@@ -260,7 +261,7 @@ function handlePreviewPersonalReport(user, payload) {
     sheetGid: sheetGid,
     canOpenSheet: canOpenSheet,
     sheetUrl: sheetUrl,
-    pdfExportUrl: buildGoogleSheetPdfExportUrl_(entry.fileId, sheetGid, 282)
+    pdfExportUrl: buildGoogleSheetPdfExportUrl_(entry.fileId, sheetGid, 282, true)
   };
 }
 
@@ -512,7 +513,7 @@ function handleExportPersonalPdf(user, payload) {
     const fallbackSheetUrl = canOpenSheet
       ? ("https://docs.google.com/spreadsheets/d/" + fileId + "/edit#gid=" + origSheetGid)
       : "";
-    const fallbackPdfUrl = buildGoogleSheetPdfExportUrl_(fileId, origSheetGid, lastPrintRow);
+    const fallbackPdfUrl = buildGoogleSheetPdfExportUrl_(fileId, origSheetGid, lastPrintRow, true);
 
     // Dọn sheet tạm còn sót (nếu có) trước khi tạo sheet tạm mới
     cleanupStalePdfTempSheets_(pSs);
@@ -524,14 +525,17 @@ function handleExportPersonalPdf(user, payload) {
       tmpSheet.showSheet();
     }
 
-    // 1. Đóng băng phần thông tin Giảng viên trên cùng (dòng 1..9) để lặp lại trên mọi trang PDF
+    // 1. Gỡ đóng băng cột (nếu sheet gốc đang freeze 12 cột) và đóng băng dòng 1..9 (thông tin GV) để lặp lại trên mọi trang
     try {
+      if (typeof tmpSheet.setFrozenColumns === "function") {
+        tmpSheet.setFrozenColumns(0);
+      }
       tmpSheet.setFrozenRows(headerFreezeRow);
     } catch (frzErr) {
       Logger.log("⚠️ Không đặt được frozenRows=" + headerFreezeRow + ": " + frzErr.message);
     }
 
-    // 2. Ẩn toàn bộ các dòng trống theo từng cụm liên tiếp (tối ưu số lần gọi API)
+    // 2. Ẩn toàn bộ các dòng trống của từng vùng theo từng cụm liên tiếp (tối ưu số lần gọi API)
     for (let i = 0; i < emptyInfo.runs.length; i++) {
       const run = emptyInfo.runs[i];
       if (run.count > 0) {
@@ -539,7 +543,17 @@ function handleExportPersonalPdf(user, payload) {
       }
     }
 
-    // 3. Ẩn các cột phụ trợ bên phải cột O (nếu có) để tránh làm co nhỏ trang in
+    // 3. Ẩn các dòng trống dư phía dưới phần chữ ký (từ lastPrintRow + 1 đến cuối sheet) để không sinh trang trắng
+    const maxRowsTmp = tmpSheet.getMaxRows ? tmpSheet.getMaxRows() : maxRowsSheet;
+    if (maxRowsTmp > lastPrintRow && typeof tmpSheet.hideRows === "function") {
+      try {
+        tmpSheet.hideRows(lastPrintRow + 1, maxRowsTmp - lastPrintRow);
+      } catch (trailErr) {
+        Logger.log("⚠️ Bỏ qua ẩn dòng thừa cuối sheet: " + trailErr.message);
+      }
+    }
+
+    // 4. Ẩn các cột phụ trợ bên phải cột O (P..Z) để vừa trang ngang A4 Dọc mà KHÔNG cần truyền r1/r2/c1/c2 (giữ fzr=true hoạt động!)
     const maxCols = tmpSheet.getMaxColumns ? tmpSheet.getMaxColumns() : 15;
     if (maxCols > 15 && typeof tmpSheet.hideColumns === "function") {
       try {
@@ -552,9 +566,10 @@ function handleExportPersonalPdf(user, payload) {
     SpreadsheetApp.flush();
 
     const tmpGid = String(tmpSheet.getSheetId());
-    const nativeExportUrl = buildGoogleSheetPdfExportUrl_(fileId, tmpGid, lastPrintRow);
+    // includeRange = false -> Google Sheets xuất chế độ Current Sheet nên fzr=true lặp dòng 1..9 trên MỌI trang!
+    const nativeExportUrl = buildGoogleSheetPdfExportUrl_(fileId, tmpGid, lastPrintRow, false);
 
-    // 4. Xuất PDF trực tiếp từ Google Sheets Export Engine bằng OAuth token của Apps Script
+    // 5. Xuất PDF trực tiếp từ Google Sheets Export Engine bằng OAuth token của Apps Script
     const response = UrlFetchApp.fetch(nativeExportUrl, {
       headers: { Authorization: "Bearer " + ScriptApp.getOAuthToken() },
       muteHttpExceptions: true
@@ -610,7 +625,7 @@ function handleExportPersonalPdf(user, payload) {
     const fallbackSheetUrl = canOpenSheet
       ? ("https://docs.google.com/spreadsheets/d/" + fileId + "/edit" + (origSheetGid ? ("#gid=" + origSheetGid) : ""))
       : "";
-    const fallbackPdfUrl = buildGoogleSheetPdfExportUrl_(fileId, origSheetGid, lastPrintRow);
+    const fallbackPdfUrl = buildGoogleSheetPdfExportUrl_(fileId, origSheetGid, lastPrintRow, true);
     return {
       success: Boolean(fallbackPdfUrl),
       fallbackOnly: true,
