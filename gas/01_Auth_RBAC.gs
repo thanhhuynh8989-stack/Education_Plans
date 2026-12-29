@@ -46,6 +46,8 @@ function loadAccountsFromSetDtu() {
   const colKyHieuCV    = findExactCol(["ký hiệu chức vụ", "quyền", "role"], 15);
   const colTongGio     = findExactCol(["tổng giờ quy chuẩn"], 16);
   const colFileThongKe = findExactCol(["file thống kê", "file_thong_ke"], 19); // Cột T (index 19)
+  const colTrangThai   = findExactCol(["trạng thái", "trang_thai", "trang thai"], 23); // Cột X (index 23)
+  const colKhoaCaNhan  = findExactCol(["khóa", "khoa", "lock", "trạng thái khóa"], 25); // Cột Z (index 25)
 
   const users = [];
   for (let i = 1; i < values.length; i++) {
@@ -58,6 +60,9 @@ function loadAccountsFromSetDtu() {
     const chucVu = colChucVu !== -1 ? String(r[colChucVu] || "").trim() : "";
     const rawStatUrl = colFileThongKe !== -1 ? String(r[colFileThongKe] || "").trim() : "";
     const idMatch = rawStatUrl.match(/[-\w]{25,}/);
+    const trangThai = (colTrangThai !== -1 && colTrangThai < r.length) ? String(r[colTrangThai] || "").trim() : "";
+    const rawLockDs = (colKhoaCaNhan !== -1 && colKhoaCaNhan < rawValues[i].length) ? rawValues[i][colKhoaCaNhan] : "";
+    const isLockedDsGv = rawLockDs === true || ["TRUE", "LOCK", "LOCKED", "KHÓA", "KHOA", "ĐÃ KHÓA", "1"].includes(String(rawLockDs || "").trim().toUpperCase());
 
     users.push({
       rowIndex: i + 1,
@@ -71,7 +76,9 @@ function loadAccountsFromSetDtu() {
       boMon: colBoMon !== -1 ? String(r[colBoMon] || "").trim() : "",
       fileUrl: rawStatUrl,
       fileId: idMatch ? idMatch[0] : "",
-      gioQuyChuan: colTongGio !== -1 ? Number(rawValues[i][colTongGio] || 0) : 0
+      gioQuyChuan: colTongGio !== -1 ? Number(rawValues[i][colTongGio] || 0) : 0,
+      trangThai: trangThai,
+      isLockedDsGv: isLockedDsGv
     });
   }
   return users;
@@ -80,7 +87,7 @@ function loadAccountsFromSetDtu() {
 function buildUserSessionPayload(acc) {
   const combinedRole = (String(acc.kyHieuCV || "") + " " + String(acc.chucVu || "") + " " + String(acc.role || "")).toUpperCase();
   const isAdmin = ["ADMIN", "PDT", "PHÒNG ĐÀO TẠO", "SUPERADMIN"].some(k => combinedRole.indexOf(k) !== -1);
-  const isManager = isAdmin || ["TBM", "TRƯỞNG BỘ MÔN", "PHÓ BỘ MÔN", "TRƯỞNG KHOA", "PHÓ KHOA", "QUYỀN TRƯỞNG", "GIÁM ĐỐC", "PHÓ GIÁM ĐỐC"].some(k => combinedRole.indexOf(k) !== -1);
+  const isManager = isAdmin || ["TBM", "TK", "PK", "PTK", "CNK", "PCNK", "TRƯỞNG BỘ MÔN", "PHÓ BỘ MÔN", "TRƯỞNG KHOA", "PHÓ KHOA", "QUYỀN TRƯỞNG", "GIÁM ĐỐC", "PHÓ GIÁM ĐỐC", "QUẢN LÝ"].some(k => combinedRole.indexOf(k) !== -1);
 
   return {
     maGV: acc.maGV,

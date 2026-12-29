@@ -149,23 +149,38 @@ function handleStartBatchStatistics(user, payload) {
   const list = payload.maGvList || [];
   const ss = getMasterSpreadsheet();
   const cfgSheet = ss.getSheetByName(APP_CFG.SHEET_CONFIG);
+  const dsSs = getSetDtuSpreadsheet();
+  const wsDsGv = dsSs.getSheetByName(APP_CFG.SHEET_DS_GV) || dsSs.getSheets()[0];
   const cfgMap = getTeacherConfigMap();
 
   let count = 0;
+  let errCount = 0;
   list.forEach(maGV => {
-    const entry = cfgMap[String(maGV).trim().toUpperCase()];
+    const key = String(maGV || "").trim().toUpperCase();
+    const entry = cfgMap[key];
     if (entry && entry.fileId) {
-      const pSs = SpreadsheetApp.openById(entry.fileId);
-      const total = Number(pSs.getSheets()[0].getRange(APP_CFG.CONFIG_CELLS.TONG_GIO_REF).getValue() || 0);
-      cfgSheet.getRange(entry.rowIndex, 16).setValue(total);
-      count++;
+      try {
+        const pSs = SpreadsheetApp.openById(entry.fileId);
+        const pSheet = findPersonalReportSheet_(pSs, "", key);
+        if (!pSheet) return;
+        const total = entry.dsGvRowIndex
+          ? syncTotalHoursToDsGv_(pSheet, cfgSheet, wsDsGv, entry.dsGvRowIndex, 0, key)
+          : Math.round(parseSheetTotalNumber_(pSheet.getRange(APP_CFG.CONFIG_CELLS.TONG_GIO_REF).getValue(), 0) * 100) / 100;
+        if (entry.configRowIndex && !entry.dsGvRowIndex) {
+          cfgSheet.getRange(entry.configRowIndex, 16).setValue(total);
+        }
+        count++;
+      } catch (e) {
+        Logger.log("⚠️ Lỗi thống kê GV " + key + ": " + e.message);
+        errCount++;
+      }
     }
   });
 
   return {
     success: true,
     status: "COMPLETED",
-    message: "Đã thống kê & cập nhật Tổng giờ quy chuẩn cho " + count + " giảng viên!"
+    message: "Đã thống kê & cập nhật Tổng giờ quy chuẩn cho " + count + " giảng viên" + (errCount > 0 ? (" (" + errCount + " lỗi)") : "") + "!"
   };
 }
 

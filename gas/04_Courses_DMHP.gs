@@ -70,7 +70,7 @@ function handleGetDmHocPhan(user) {
   const lastRow = sheet.getLastRow();
   if (lastRow < 2) return { success: true, courses: [] };
 
-  const vals = sheet.getRange(2, 1, lastRow - 1, 17).getValues();
+  const vals = sheet.getRange(2, 1, lastRow - 1, 18).getValues();
   const c = APP_CFG.DMHP_COLS;
   const types = APP_CFG.DMHP_TYPES;
   const courses = [];

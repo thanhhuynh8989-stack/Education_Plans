@@ -21,24 +21,27 @@ const APP_CFG = {
   MAX_LOGIN_ATTEMPTS: 5,
   LOCKOUT_SECONDS: 900,       // 15 phút
 
-  // Cấu trúc cột chuẩn trên TKB Tổng (1-based index: A=1 .. AJ=36)
+  // Cấu trúc cột chuẩn trên TKB Tổng (1-based index: A=1 .. AK=37)
   TKB_COLS: {
-    HOC_KY: 1,        // A
-    MA_CHU: 2,        // B
-    MA_SO: 3,         // C
-    TEN_MON: 4,       // D
-    SO_TC: 5,         // E
-    KHOI_LOP: 6,      // F
-    LOAI_LOP: 7,      // G
-    MA_GV: 8,         // H
-    TEN_GV: 9,        // I
-    SO_GIO: 10,       // J
-    SO_SV: 11,        // K
-    HE_SO: 29,        // AC (Cột 29)
-    LOG_UPDATE: 36    // AJ (Cột 36)
+    NAM_HOC: 1,       // A
+    HOC_KY: 2,        // B
+    MA_CHU: 3,        // C (Mã ngành)
+    MA_SO: 4,         // D (Mã số)
+    TEN_MON: 5,       // E (Tên Môn học)
+    SO_TC: 6,         // F (Số TC)
+    KHOA: 7,          // G (Khóa)
+    TEN_LOP: 8,       // H (Tên lớp)
+    KHOI_LOP: 9,      // I (Mã hiệu)
+    LOAI_LOP: 11,     // K (Loại lớp)
+    MA_GV: 15,        // O (Mã Giảng viên)
+    TEN_GV: 16,       // P (Tên Giảng viên)
+    SO_GIO: 20,       // T (Số giờ Yêu cầu)
+    SO_SV: 26,        // Z (Đang học Thực tế)
+    HE_SO: 28,        // AB (Hệ số áp dụng)
+    LOG_UPDATE: 37    // AK (Log_Update)
   },
 
-  // Cấu trúc cột trên DM_HOC_PHAN (A=1 .. Q=17)
+  // Cấu trúc cột trên DM_HOC_PHAN (A=1 .. R=18)
   DMHP_COLS: {
     MA_CHU: 1,        // A
     MA_SO: 2,         // B
@@ -46,11 +49,11 @@ const APP_CFG = {
     BO_MON_QL: 4,     // D
     KHOA_QL: 5,       // E
     MA_GHEP: 6,       // F
-    SO_TC: 7,         // G
+    BO_MON: 7,        // G
     COEF_START: 8,    // H (LEC) -> N (STD)
     GIO_DAY_MAX: 15,  // O
     GIO_TH_MAX: 16,   // P
-    BO_MON: 17        // Q
+    SO_TC: 18         // R
   },
   DMHP_TYPES: ["LEC", "LAB", "DIS", "WOR", "PRJ", "INT", "STD"],
 

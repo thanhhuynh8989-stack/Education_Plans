@@ -6,15 +6,16 @@ function getTeacherConfigMap() {
   const accounts = loadAccountsFromSetDtu();
   const map = {};
 
-  // 1. Nạp trước từ DS_GV (Cột I: ID file, Cột Q: Tổng giờ quy chuẩn)
+  // 1. Nạp trước từ DS_GV (Cột T: File thống kê, Cột Q: Tổng giờ quy chuẩn, Cột X: Trạng thái, Cột Z: Khóa)
   accounts.forEach(acc => {
     const key = acc.maGV.toUpperCase();
     map[key] = {
       dsGvRowIndex: acc.rowIndex,
       configRowIndex: null,
-      fileUrl: acc.fileId ? ("https://docs.google.com/spreadsheets/d/" + acc.fileId + "/edit") : "",
+      fileUrl: acc.fileUrl || (acc.fileId ? ("https://docs.google.com/spreadsheets/d/" + acc.fileId + "/edit") : ""),
       fileId: acc.fileId || "",
-      isLocked: false,
+      isLocked: Boolean(acc.isLockedDsGv),
+      trangThai: acc.trangThai || "",
       gioQuyChuan: Number(acc.gioQuyChuan || 0)
     };
   });
@@ -29,7 +30,7 @@ function getTeacherConfigMap() {
       if (!maGV) continue;
       const rawLink = String(range[i][1] || "").trim();
       const idMatch = rawLink.match(/[-\w]{25,}/);
-      const isLocked = range[i][2] === true || String(range[i][2]).toUpperCase() === "TRUE" || String(range[i][2]).toUpperCase() === "LOCK";
+      const isLockedCfg = range[i][2] === true || String(range[i][2]).toUpperCase() === "TRUE" || String(range[i][2]).toUpperCase() === "LOCK";
 
       if (!map[maGV]) {
         map[maGV] = {
@@ -37,12 +38,13 @@ function getTeacherConfigMap() {
           configRowIndex: i + 2,
           fileUrl: rawLink,
           fileId: idMatch ? idMatch[0] : "",
-          isLocked: isLocked,
+          isLocked: isLockedCfg,
+          trangThai: "",
           gioQuyChuan: Number(range[i][3] || 0)
         };
       } else {
         map[maGV].configRowIndex = i + 2;
-        map[maGV].isLocked = isLocked;
+        map[maGV].isLocked = Boolean(map[maGV].isLocked || isLockedCfg);
         if (!map[maGV].fileId && idMatch) {
           map[maGV].fileId = idMatch[0];
           map[maGV].fileUrl = rawLink;
@@ -56,6 +58,7 @@ function getTeacherConfigMap() {
 function handleGetAccessibleTeachers(user) {
   const setDtuAccounts = loadAccountsFromSetDtu();
   const cfgMap = getTeacherConfigMap();
+  const masterStatus = handleGetMasterLockStatus();
 
   let filtered = setDtuAccounts;
   if (!user.isAdmin) {
@@ -79,12 +82,13 @@ function handleGetAccessibleTeachers(user) {
       boMon: a.boMon,
       role: a.role,
       isLocked: Boolean(extra.isLocked),
+      trangThai: extra.trangThai || a.trangThai || "",
       gioQuyChuan: Number(extra.gioQuyChuan || a.gioQuyChuan || 0),
       fileUrl: extra.fileUrl || ""
     };
   });
 
-  return { success: true, teachers: teachers };
+  return { success: true, isMasterLocked: Boolean(masterStatus.isLocked), teachers: teachers };
 }
 
 function handleGetMasterLockStatus() {
@@ -117,6 +121,26 @@ function handleToggleMasterLock(user, payload) {
         }
       }
       oRange.setValues(oVals);
+    }
+
+    // Đồng bộ luôn cột Z (Khóa cá nhân) trên DS_GV khi mở/khóa toàn hệ thống
+    try {
+      const dsSs = getSetDtuSpreadsheet();
+      const dsSheet = dsSs.getSheetByName(APP_CFG.SHEET_DS_GV) || dsSs.getSheets()[0];
+      if (dsSheet && dsSheet.getLastRow() >= 2) {
+        const dsCount = dsSheet.getLastRow() - 1;
+        const dsMa = dsSheet.getRange(2, 1, dsCount, 1).getValues();
+        const dsLockRange = dsSheet.getRange(2, 26, dsCount, 1);
+        const dsLockVals = dsLockRange.getValues();
+        for (let j = 0; j < dsMa.length; j++) {
+          if (String(dsMa[j][0] || "").trim() !== "") {
+            dsLockVals[j][0] = nextState ? "LOCK" : "";
+          }
+        }
+        dsLockRange.setValues(dsLockVals);
+      }
+    } catch (syncErr) {
+      Logger.log("⚠️ Không đồng bộ được cột Z DS_GV khi toggleMasterLock: " + syncErr.message);
     }
 
     return {
@@ -157,6 +181,20 @@ function handleToggleTeacherLock(user, payload) {
       const nextRow = Math.max(2, cfgSheet.getLastRow() + 1);
       cfgSheet.getRange(nextRow, 13, 1, 4).setValues([[maGV, entry.fileUrl, isLocked, entry.gioQuyChuan]]);
     }
+
+    // Đồng bộ luôn cột Z (Khóa cá nhân) trên DS_GV
+    if (entry.dsGvRowIndex) {
+      try {
+        const dsSs = getSetDtuSpreadsheet();
+        const dsSheet = dsSs.getSheetByName(APP_CFG.SHEET_DS_GV) || dsSs.getSheets()[0];
+        if (dsSheet) {
+          dsSheet.getRange(entry.dsGvRowIndex, 26).setValue(isLocked ? "LOCK" : "");
+        }
+      } catch (dsErr) {
+        Logger.log("⚠️ Không cập nhật được cột Z DS_GV cho " + maGV + ": " + dsErr.message);
+      }
+    }
+
     return { success: true, isLocked: isLocked, message: "Đã cập nhật trạng thái khóa cho " + maGV };
   } finally {
     lock.releaseLock();

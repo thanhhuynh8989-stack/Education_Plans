@@ -58,7 +58,7 @@ function doPost(e) {
       case "getTeacherDetails":
         return jsonResponse(handleGetTeacherDetails(user, payload));
       case "saveTeacherDetails":
-        return jsonResponse(handleSaveTeacherDetails(user, payload));
+        return jsonResponse(handleSaveTeacherDetails_(payload, user));
       case "getAllTkbClasses":
         return jsonResponse(getAllTkbClasses(payload));
       case "getCompressedTkbCatalog":
@@ -66,15 +66,19 @@ function doPost(e) {
       case "getAccessibleClasses":
         return jsonResponse(handleGetAccessibleClasses(user));
       case "updateClassAssignment":
-        return jsonResponse(handleUpdateClassAssignment(user, payload));
+        return jsonResponse(handleUpdateClassAssignment_(payload, user));
       case "getDmHocPhan":
         return jsonResponse(handleGetDmHocPhan(user));
       case "updateDmHocPhan":
         return jsonResponse(handleUpdateDmHocPhan(user, payload));
+      case "getSpecialCourseRules":
+        return jsonResponse(handleGetSpecialCourseRules_(payload, user));
+      case "saveSpecialCourseRules":
+        return jsonResponse(handleSaveSpecialCourseRules_(payload, user));
       case "importTkbData":
-        return jsonResponse(handleImportTkbData(user, payload));
+        return jsonResponse(handleImportTkbData_(payload, user));
       case "startBatchSync":
-        return jsonResponse(handleStartBatchSync(user, payload));
+        return jsonResponse(handleBatchSyncSmartMerge_(payload, user));
       case "startBatchStatistics":
         return jsonResponse(handleStartBatchStatistics(user, payload));
       case "getQueueStatus":

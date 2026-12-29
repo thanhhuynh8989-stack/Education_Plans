@@ -248,10 +248,51 @@ function getZoneColumnSpec_(zKey) {
 }
 
 function safeNum_(v) {
-  if (typeof v === "number") return isNaN(v) ? 0 : v;
-  var s = String(v || "").trim().replace(/\./g, "").replace(",", ".");
-  var n = parseFloat(s);
-  return isNaN(n) ? 0 : n;
+  return parseSheetTotalNumber_(v, 0);
+}
+
+/**
+ * Xây dựng bảng tra cứu nhanh thông tin thực tế từ MASTER!TKB (Số SV thực tế cột Z,
+ * Số giờ định mức cột T/AJ, và cờ [FACTOR_APPROVED] từ cột AK) để làm giàu dữ liệu modal V2.
+ */
+function buildTkbEnrichmentMapForTeacher_(maGV) {
+  var mapOwn = {};
+  var mapAny = {};
+  try {
+    var ssMaster = getMasterSpreadsheet_();
+    var wsTkb = ssMaster.getSheetByName(APP_CFG.SHEET_TKB || "TKB");
+    if (!wsTkb || wsTkb.getLastRow() < 2) return { own: mapOwn, any: mapAny };
+    var vals = wsTkb.getDataRange().getValues();
+    var c = TKB_COLS_;
+    var targetNorm = normalizeMaGV_(maGV);
+
+    for (var r = 1; r < vals.length; r++) {
+      var row = vals[r];
+      var maChu = String(row[c.MA_CHU - 1] || "").trim().toUpperCase();
+      var maSo = String(row[c.MA_SO - 1] || "").trim();
+      if (!maChu && !maSo) continue;
+      var hkVal = normalizeSemesterValue_(row[c.HK - 1]);
+      var khoi = String(row[c.KHOI - 1] || "").trim();
+      var loai = String(row[c.LOAI - 1] || "").trim().toUpperCase();
+      var key = makeTkbClassKey_(hkVal, maChu, maSo, khoi, loai);
+
+      var info = {
+        soSVThucTe: Math.round(parseInputDecimal_(row[c.SO_SV - 1], 0)),
+        soGioDinhMuc: parseInputDecimal_(row[c.GIO_HD - 1], 0) || parseInputDecimal_(row[c.SO_GIO - 1], 0),
+        factorOverrideApproved: extractApprovedFactorFromLog_(row[c.LOG_AK - 1]) !== null
+      };
+      var rowMaNorm = normalizeMaGV_(row[c.MA_GV - 1]);
+      if (rowMaNorm && rowMaNorm === targetNorm) {
+        mapOwn[key] = info;
+      }
+      if (!mapAny[key]) {
+        mapAny[key] = info;
+      }
+    }
+  } catch (e) {
+    Logger.log("⚠️ Không nạp được map bổ sung từ MASTER!TKB: " + e.message);
+  }
+  return { own: mapOwn, any: mapAny };
 }
 
 // ============================================================================
@@ -265,13 +306,22 @@ function handleGetTeacherDetails(user, payload) {
   var debugLogs = [];
   var cfgObj = loadFormRulesFromMasterConfig_();
   var teacherInfo = findTeacherInfo_(maGV);
+  var masterStatus = handleGetMasterLockStatus();
+  var cfgMap = getTeacherConfigMap();
+  var cfgEntry = cfgMap[maGV] || {};
+  var effectiveFileUrl = teacherInfo.fileUrl || cfgEntry.fileUrl || "";
+  var isMasterLocked = Boolean(masterStatus && masterStatus.isLocked);
+  var isIndividualLocked = Boolean(teacherInfo.isLocked || cfgEntry.isLocked);
+  var effectiveLocked = Boolean(isMasterLocked || isIndividualLocked);
 
-  if (!teacherInfo.fileUrl) {
+  if (!effectiveFileUrl) {
     return {
       success: true,
       maGV: maGV,
       hoTen: teacherInfo.hoTen,
-      isLocked: teacherInfo.isLocked,
+      isLocked: effectiveLocked,
+      isIndividualLocked: isIndividualLocked,
+      isMasterLocked: isMasterLocked,
       fileUrl: "",
       sourceType: "FILE_THONG_KE_COT_T",
       sourceFileName: "Chưa có file cá nhân (Cột T)",
@@ -281,7 +331,7 @@ function handleGetTeacherDetails(user, payload) {
     };
   }
 
-  var opened = openTeacherPersonalSheet_(teacherInfo.fileUrl, maGV, teacherInfo.hoTen);
+  var opened = openTeacherPersonalSheet_(effectiveFileUrl, maGV, teacherInfo.hoTen);
   var sheet = opened.sheet;
   var lastRow = Math.max(sheet.getLastRow(), 280);
   var lastCol = Math.max(sheet.getLastColumn(), 18);
@@ -290,6 +340,7 @@ function handleGetTeacherDetails(user, payload) {
   var vals = fullRange.getValues();
 
   var bounds = resolveZoneBoundsByConfig_(disp, cfgObj);
+  var tkbEnrich = buildTkbEnrichmentMapForTeacher_(maGV);
 
   debugLogs.push("File: " + opened.fileName + " | Sheet: " + sheet.getName());
   debugLogs.push("Bounds: V1=" + bounds.VUNG_1.start + ".." + bounds.VUNG_1.end +
@@ -331,6 +382,9 @@ function handleGetTeacherDetails(user, payload) {
         hocKy: hocKy
       };
 
+      var tkbKey = makeTkbClassKey_(hocKy, maChu, maSo, khoiLop, loaiLop);
+      var tkbMeta = tkbEnrich.own[tkbKey] || tkbEnrich.any[tkbKey] || null;
+
       if (zKey === "VUNG_1") {
         item.soSV = safeNum_(rv[cols.soSV - 1]);
         item.heSoLop = safeNum_(rv[cols.heSoLop - 1]) || 1;
@@ -338,6 +392,9 @@ function handleGetTeacherDetails(user, payload) {
         item.heSo = Number((item.heSoLop * item.heSoMon).toFixed(4));
         item.soGio = safeNum_(rv[cols.soGio - 1]);
         item.quyChuan = qcCellVal || Number((item.soGio * item.heSoLop * item.heSoMon).toFixed(2));
+        if (tkbMeta && tkbMeta.factorOverrideApproved) {
+          item.factorOverrideApproved = true;
+        }
       } else if (zKey === "VUNG_2") {
         item.soTC = safeNum_(rv[cols.soTC - 1]);
         item.donViTinh = String(rd[cols.donViTinh - 1] || "Giờ").trim();
@@ -346,6 +403,13 @@ function handleGetTeacherDetails(user, payload) {
         item.heSo = safeNum_(rv[cols.heSo - 1]) || 1;
         item.heSoLop = item.heSo;
         item.quyChuan = qcCellVal || Number((item.soLuong * item.heSo).toFixed(2));
+        if (tkbMeta) {
+          if (tkbMeta.soSVThucTe > 0) item.soSVThucTe = tkbMeta.soSVThucTe;
+          if (tkbMeta.soGioDinhMuc > 0) item.soGioDinhMuc = tkbMeta.soGioDinhMuc;
+          if (tkbMeta.factorOverrideApproved) item.factorOverrideApproved = true;
+        } else if (String(item.donViTinh).toUpperCase() === "SV" && item.soLuong > 0) {
+          item.soSVThucTe = Math.round(item.soLuong);
+        }
       } else if (zKey === "VUNG_3") {
         item.lanThi = String(rd[cols.lanThi - 1] || "1").trim();
         item.donViTinh = String(rd[cols.donViTinh - 1] || "Bài").trim();
@@ -445,8 +509,10 @@ function handleGetTeacherDetails(user, payload) {
     success: true,
     maGV: maGV,
     hoTen: teacherInfo.hoTen,
-    isLocked: teacherInfo.isLocked,
-    fileUrl: teacherInfo.fileUrl,
+    isLocked: effectiveLocked,
+    isIndividualLocked: isIndividualLocked,
+    isMasterLocked: isMasterLocked,
+    fileUrl: effectiveFileUrl,
     sourceType: "FILE_THONG_KE_COT_T",
     sourceFileName: opened.fileName,
     sheetUsedName: sheet.getName(),
@@ -680,4 +746,8 @@ function getAllTkbClasses(payload) {
   }
 
   return { success: true, classes: classes, total: classes.length };
+}
+
+function handleGetCompressedTkbCatalog() {
+  return getAllTkbClasses({});
 }
