@@ -779,18 +779,47 @@ function handleInitSummaryReport(user, payload) {
   // Di chuyển file vào thư mục KLĐT_THONG_KE trên Drive (không chặn luồng nếu DriveApp chưa cấp quyền)
   const driveStatus = tryMoveSummaryFileToFolder_(reportFileId);
 
-  // Lưu metadata tạm vào CacheService (TTL 2 giờ) để kiểm soát phiên tổng hợp theo lô
+  // Nạp 1 lần cấu hình ranh giới vùng từ MASTER!CONFIG để tái dùng cho các lô sau (không đọc lại mỗi lô!)
+  let cachedFormRules = null;
+  try {
+    if (typeof loadFormRulesFromMasterConfig_ === "function") {
+      cachedFormRules = loadFormRulesFromMasterConfig_();
+    }
+  } catch (_) {}
+
+  // Lưu metadata gọn + bảng ánh xạ GV vào CacheService (TTL 2 giờ) giúp mỗi lô chạy nhanh gấp 3-4 lần
+  const teachersByCode = {};
+  selected.forEach(function (t) {
+    teachersByCode[t.maGVUpper] = {
+      maGV: t.maGV,
+      maGVUpper: t.maGVUpper,
+      hoTen: t.hoTen,
+      khoa: t.khoa,
+      boMon: t.boMon,
+      xepLoai: t.xepLoai || "",
+      namBatDau: t.namBatDau || "",
+      fileId: t.fileId || ""
+    };
+  });
+
   const jobMeta = {
     reportFileId: reportFileId,
     reportName: reportName,
-    createdBy: user.maGV,
+    createdBy: String(user.maGV || "").trim().toUpperCase(),
     scopeDisplay: scopeMeta.scopeDisplay,
     totalTeachers: selected.length,
-    orderedMaGvList: selected.map(t => t.maGV)
+    orderedMaGvList: selected.map(t => t.maGV),
+    formRulesCfg: cachedFormRules,
+    teachersByCode: teachersByCode
   };
   try {
-    CacheService.getScriptCache().put("SUMMARY_JOB_" + reportFileId, JSON.stringify(jobMeta), 7200);
-  } catch (_) {}
+    const serialized = JSON.stringify(jobMeta);
+    if (serialized.length < 95000) {
+      CacheService.getScriptCache().put("SUMMARY_JOB_" + reportFileId, serialized, 7200);
+    }
+  } catch (cacheErr) {
+    Logger.log("⚠️ Bỏ qua lưu cache SUMMARY_JOB: " + cacheErr.message);
+  }
 
   const missingFiles = selected.filter(t => !t.fileId).map(t => ({ maGV: t.maGV, hoTen: t.hoTen }));
 
@@ -799,6 +828,7 @@ function handleInitSummaryReport(user, payload) {
     reportFileId: reportFileId,
     reportName: reportName,
     sheetUrl: "https://docs.google.com/spreadsheets/d/" + reportFileId + "/edit",
+    previewUrl: "https://docs.google.com/spreadsheets/d/" + reportFileId + "/preview",
     scopeLabel: scopeMeta.scopeDisplay,
     totalTeachers: selected.length,
     orderedMaGvList: selected.map(t => t.maGV),
@@ -811,7 +841,7 @@ function handleInitSummaryReport(user, payload) {
 }
 
 // ============================================================================
-// ENDPOINT 2: XỬ LÝ TỪNG LÔ GIẢNG VIÊN (CHỐNG TIMEOUT CHO KHOA / TOÀN TRƯỜNG)
+// ENDPOINT 2: XỬ LÝ TỪNG LÔ GIẢNG VIÊN (TỐI ƯU TỐC ĐỘ, CHỐNG TRÙNG & CHỐNG TIMEOUT)
 // ============================================================================
 function handleAppendSummaryBatch(user, payload) {
   assertCanManageCourse(user);
@@ -823,18 +853,50 @@ function handleAppendSummaryBatch(user, payload) {
     return { success: false, message: "Thiếu reportFileId hoặc danh sách lô giảng viên." };
   }
 
-  // Xác thực lại phạm vi quyền & trạng thái khóa trên lô này
-  const sel = resolveSummarySelection_(user, batchMaGvList);
-  if (!sel.ok) {
-    return { success: false, code: sel.code || "VALIDATION_ERROR", message: sel.message };
+  // Ưu tiên đọc metadata đã kiểm duyệt RBAC & khóa từ CacheService (tránh đọc lại toàn bộ DS_GV + MASTER mỗi lô!)
+  let byCode = null;
+  let formRulesCfg = null;
+  try {
+    const rawJob = CacheService.getScriptCache().get("SUMMARY_JOB_" + reportFileId);
+    if (rawJob) {
+      const parsedJob = JSON.parse(rawJob);
+      const userCode = String(user.maGV || "").trim().toUpperCase();
+      if (parsedJob && parsedJob.createdBy === userCode && parsedJob.teachersByCode) {
+        const allPresent = batchMaGvList.every(m => Boolean(parsedJob.teachersByCode[String(m || "").trim().toUpperCase()]));
+        if (allPresent) {
+          byCode = parsedJob.teachersByCode;
+          formRulesCfg = parsedJob.formRulesCfg || null;
+        }
+      }
+    }
+  } catch (cacheReadErr) {
+    Logger.log("⚠️ Đọc cache SUMMARY_JOB thất bại, chuyển sang đọc trực tiếp: " + cacheReadErr.message);
+  }
+
+  if (!byCode) {
+    const sel = resolveSummarySelection_(user, batchMaGvList);
+    if (!sel.ok) {
+      return { success: false, code: sel.code || "VALIDATION_ERROR", message: sel.message };
+    }
+    byCode = {};
+    sel.selected.forEach(t => { byCode[t.maGVUpper] = t; });
+    try {
+      if (typeof loadFormRulesFromMasterConfig_ === "function") {
+        formRulesCfg = loadFormRulesFromMasterConfig_();
+      }
+    } catch (cfgErr) {
+      Logger.log("⚠️ Dùng ranh giới vùng mặc định khi thống kê: " + cfgErr.message);
+    }
   }
 
   // Giữ nguyên đúng thứ tự mà initSummaryReport đã sắp xếp (Khoa -> Bộ môn -> Họ tên)
-  const byCode = {};
-  sel.selected.forEach(t => { byCode[t.maGVUpper] = t; });
   const orderedBatch = batchMaGvList
     .map(m => byCode[String(m || "").trim().toUpperCase()])
     .filter(Boolean);
+
+  if (orderedBatch.length === 0) {
+    return { success: false, message: "Không có giảng viên hợp lệ trong lô này." };
+  }
 
   const outSs = SpreadsheetApp.openById(reportFileId);
   const kldtSheet = outSs.getSheetByName(APP_CFG.SHEET_TONG_HOP_KLDT);
@@ -844,22 +906,16 @@ function handleAppendSummaryBatch(user, payload) {
     return { success: false, message: "File tổng hợp thiếu 1 trong 3 sheet mẫu (KLĐT / KLGD / KLHD)." };
   }
 
-  const dsSs = getSetDtuSpreadsheet();
-  const wsDsGv = dsSs.getSheetByName(APP_CFG.SHEET_DS_GV) || dsSs.getSheets()[0];
-  let formRulesCfg = null;
-  try {
-    if (typeof loadFormRulesFromMasterConfig_ === "function") {
-      formRulesCfg = loadFormRulesFromMasterConfig_();
-    }
-  } catch (cfgErr) {
-    Logger.log("⚠️ Dùng ranh giới vùng mặc định khi thống kê: " + cfgErr.message);
-  }
+  // Kiểm tra chống trùng (idempotent) nếu frontend tự retry sau sự cố mạng/timeout
+  const existingSttVals = kldtSheet.getRange(10 + startOrderIndex, 1, orderedBatch.length, 1).getValues();
 
-  const kldtBatchRows = [];
+  const kldtUpdates = [];
   const klgdBatchRows = [];
   const klhdBatchRows = [];
   const warnings = [];
+  const processedNames = [];
   let processedCount = 0;
+  let skippedAlreadyDone = 0;
 
   for (let i = 0; i < orderedBatch.length; i++) {
     const t = orderedBatch[i];
@@ -867,10 +923,20 @@ function handleAppendSummaryBatch(user, payload) {
     const targetKldtRow = 10 + globalIdx;
     const stt = globalIdx + 1;
 
+    // Nếu dòng STT này đã được ghi thành công ở lượt chạy trước -> bỏ qua an toàn (tránh nhân đôi sheet/dòng!)
+    const existingStt = Number(existingSttVals[i][0] || 0);
+    if (existingStt === stt) {
+      skippedAlreadyDone++;
+      processedCount++;
+      processedNames.push(t.hoTen + " (đã gộp)");
+      continue;
+    }
+
     if (!t.fileId) {
       warnings.push(t.hoTen + " (" + t.maGV + "): Chưa có link file cá nhân trên DS_GV (ghi nhận 0 giờ).");
-      kldtBatchRows.push(buildKldtSummaryRow_(targetKldtRow, stt, "", null, t, { soLop: 0, soMon: 0 }));
+      kldtUpdates.push({ row: targetKldtRow, values: buildKldtSummaryRow_(targetKldtRow, stt, "", null, t, { soLop: 0, soMon: 0 }) });
       processedCount++;
+      processedNames.push(t.hoTen);
       continue;
     }
 
@@ -882,8 +948,9 @@ function handleAppendSummaryBatch(user, payload) {
 
       if (!pSheet) {
         warnings.push(t.hoTen + " (" + t.maGV + "): Không tìm thấy sheet bảng kê cá nhân.");
-        kldtBatchRows.push(buildKldtSummaryRow_(targetKldtRow, stt, "", null, t, { soLop: 0, soMon: 0 }));
+        kldtUpdates.push({ row: targetKldtRow, values: buildKldtSummaryRow_(targetKldtRow, stt, "", null, t, { soLop: 0, soMon: 0 }) });
         processedCount++;
+        processedNames.push(t.hoTen);
         continue;
       }
 
@@ -912,45 +979,43 @@ function handleAppendSummaryBatch(user, payload) {
       formatCopiedPersonalSheetInSummary_(copiedSheet, vals, disp, bounds);
 
       // Ghi dòng liên kết công thức vào Tổng hợp KLĐT
-      kldtBatchRows.push(buildKldtSummaryRow_(targetKldtRow, stt, uniqueName, rowInfo, t, metrics));
+      kldtUpdates.push({ row: targetKldtRow, values: buildKldtSummaryRow_(targetKldtRow, stt, uniqueName, rowInfo, t, metrics) });
 
       // Gom dòng Vùng 1 -> Tổng hợp KLGD & Vùng 2 -> Tổng hợp KLHD
       for (let g = 0; g < metrics.klgdRows.length; g++) klgdBatchRows.push(metrics.klgdRows[g]);
       for (let h = 0; h < metrics.klhdRows.length; h++) klhdBatchRows.push(metrics.klhdRows[h]);
 
-      // Đồng bộ luôn tổng giờ mới nhất lên cột Q của DS_GV
-      if (t.dsGvRowIndex && typeof syncTotalHoursToDsGv_ === "function") {
-        try {
-          syncTotalHoursToDsGv_(pSheet, sel.cfgSheet, wsDsGv, t.dsGvRowIndex, 0, t.maGV);
-        } catch (syncErr) {
-          Logger.log("⚠️ Bỏ qua sync cột Q DS_GV cho " + t.maGV + ": " + syncErr.message);
-        }
-      }
-
       processedCount++;
+      processedNames.push(t.hoTen);
     } catch (err) {
       const msg = err && err.message ? err.message : String(err);
       Logger.log("⚠️ Lỗi tổng hợp GV " + t.maGV + ": " + msg);
       warnings.push(t.hoTen + " (" + t.maGV + "): " + msg);
-      kldtBatchRows.push(buildKldtSummaryRow_(targetKldtRow, stt, "", null, t, { soLop: 0, soMon: 0 }));
+      kldtUpdates.push({ row: targetKldtRow, values: buildKldtSummaryRow_(targetKldtRow, stt, "", null, t, { soLop: 0, soMon: 0 }) });
       processedCount++;
+      processedNames.push(t.hoTen + " (lỗi)");
     }
   }
 
-  // Ghi toàn bộ lô vào Tổng hợp KLĐT trong 1 lần gọi
-  if (kldtBatchRows.length > 0) {
-    kldtSheet.getRange(10 + startOrderIndex, 1, kldtBatchRows.length, 42).setValues(kldtBatchRows);
+  // Ghi toàn bộ các dòng mới vào Tổng hợp KLĐT (gộp thành 1 lần gọi nếu liên tiếp)
+  if (kldtUpdates.length > 0) {
+    const isContiguous = kldtUpdates.every((u, idx) => idx === 0 || u.row === kldtUpdates[idx - 1].row + 1);
+    if (isContiguous) {
+      kldtSheet.getRange(kldtUpdates[0].row, 1, kldtUpdates.length, 42).setValues(kldtUpdates.map(u => u.values));
+    } else {
+      kldtUpdates.forEach(u => kldtSheet.getRange(u.row, 1, 1, 42).setValues([u.values]));
+    }
   }
 
   // Chèn toàn bộ lô Vùng 1 vào Tổng hợp KLGD và Vùng 2 vào Tổng hợp KLHD
   const klgdAdded = appendRowsToDetailSummarySheet_(klgdSheet, klgdBatchRows);
   const klhdAdded = appendRowsToDetailSummarySheet_(klhdSheet, klhdBatchRows);
 
-  SpreadsheetApp.flush();
-
   return {
     success: true,
     processedCount: processedCount,
+    skippedAlreadyDone: skippedAlreadyDone,
+    processedNames: processedNames,
     klgdAdded: klgdAdded,
     klhdAdded: klhdAdded,
     warnings: warnings
@@ -1117,6 +1182,10 @@ function handleFinalizeSummaryReport(user, payload) {
     reportFileId: reportFileId,
     reportName: reportName,
     sheetUrl: "https://docs.google.com/spreadsheets/d/" + reportFileId + "/edit#gid=" + kldtGid,
+    embedPreviewUrl: "https://docs.google.com/spreadsheets/d/" + reportFileId + "/preview",
+    embedKldtUrl: "https://docs.google.com/spreadsheets/d/" + reportFileId + "/preview?gid=" + kldtGid,
+    embedKlgdUrl: "https://docs.google.com/spreadsheets/d/" + reportFileId + "/preview?gid=" + klgdGid,
+    embedKlhdUrl: "https://docs.google.com/spreadsheets/d/" + reportFileId + "/preview?gid=" + klhdGid,
     xlsxExportUrl: "https://docs.google.com/spreadsheets/d/" + reportFileId + "/export?format=xlsx",
     pdfAllUrl: buildSummaryPdfUrl_(reportFileId, "", true),
     pdfKldtUrl: buildSummaryPdfUrl_(reportFileId, kldtGid, true),

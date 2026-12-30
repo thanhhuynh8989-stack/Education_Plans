@@ -2212,6 +2212,206 @@ dialog.app-dialog::backdrop {
   padding-top: 8px;
 }
 
+.summary-alert-box.is-danger {
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #991b1b;
+}
+
+.summary-confirm-list {
+  margin: 0 0 12px 0;
+  padding: 12px 16px 12px 32px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--text-main);
+}
+.summary-confirm-list li + li {
+  margin-top: 6px;
+}
+
+.summary-tip-pill {
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  color: #1e40af;
+  border-radius: 10px;
+  padding: 9px 13px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  margin-bottom: 12px;
+}
+
+.summary-loading-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--primary-border);
+  border-radius: 12px;
+  padding: 16px;
+}
+
+.summary-loading-top {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 14px;
+}
+
+.summary-spinner {
+  width: 36px;
+  height: 36px;
+  border: 3.5px solid #dbeafe;
+  border-top-color: var(--primary);
+  border-radius: 50%;
+  flex: none;
+  animation: summarySpin 0.8s linear infinite;
+}
+
+.summary-mini-spinner {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  border: 2px solid #bfdbfe;
+  border-top-color: var(--primary);
+  border-radius: 50%;
+  vertical-align: -2px;
+  margin-right: 6px;
+  animation: summarySpin 0.75s linear infinite;
+}
+
+@keyframes summarySpin {
+  to { transform: rotate(360deg); }
+}
+
+.summary-loading-meta {
+  flex: 1;
+  min-width: 0;
+}
+
+.summary-step-badge {
+  display: inline-block;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--primary);
+  background: var(--primary-soft);
+  border: 1px solid var(--primary-border);
+  padding: 2px 9px;
+  border-radius: 999px;
+  margin-bottom: 4px;
+}
+
+.summary-loading-title {
+  font-size: 14.5px;
+  font-weight: 700;
+  color: var(--text-main);
+  line-height: 1.35;
+}
+
+.summary-loading-sub {
+  font-size: 12.5px;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
+.summary-pct-big {
+  font-size: 24px;
+  font-weight: 800;
+  color: var(--primary);
+  font-variant-numeric: tabular-nums;
+  flex: none;
+}
+
+.summary-progress-track {
+  height: 14px;
+  background: #e2e8f0;
+  border-radius: 999px;
+  overflow: hidden;
+  margin-bottom: 12px;
+}
+
+.summary-progress-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #1a56db, #0284c7, #10b981);
+  background-size: 200% 100%;
+  border-radius: 999px;
+  transition: width 0.35s ease;
+  animation: summaryShimmer 1.8s linear infinite;
+}
+
+@keyframes summaryShimmer {
+  0% { background-position: 0% 50%; }
+  100% { background-position: 200% 50%; }
+}
+
+.summary-live-log {
+  background: #0f172a;
+  color: #e2e8f0;
+  border-radius: 9px;
+  padding: 10px 12px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  max-height: 180px;
+  overflow-y: auto;
+  margin-bottom: 10px;
+}
+
+.summary-log-line + .summary-log-line {
+  margin-top: 3px;
+}
+
+.summary-dl-status {
+  margin-top: 10px;
+  padding: 8px 12px;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  border-radius: 8px;
+  font-size: 12.5px;
+  color: #1e40af;
+  font-weight: 600;
+}
+
+.summary-embed-wrap {
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  overflow: hidden;
+  background: #fff;
+  margin-bottom: 14px;
+}
+
+.summary-embed-toolbar {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  background: var(--bg-subtle);
+  border-bottom: 1px solid var(--border-color);
+}
+
+.embed-tab-btn {
+  padding: 5px 11px;
+  border-radius: 7px;
+  border: 1px solid var(--border-strong);
+  background: #fff;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.embed-tab-btn.active {
+  background: var(--primary);
+  color: #fff;
+  border-color: var(--primary);
+}
+
+.summary-embed-iframe {
+  display: block;
+  width: 100%;
+  height: min(62vh, 560px);
+  border: none;
+  background: #f8fafc;
+}
+
 @media (max-width: 768px) {
   .selection-bar {
     padding: 8px 10px;
@@ -2227,6 +2427,15 @@ dialog.app-dialog::backdrop {
   }
   .summary-action-row > * {
     width: 100%;
+  }
+  .summary-loading-top {
+    flex-wrap: wrap;
+  }
+  .summary-pct-big {
+    font-size: 20px;
+  }
+  .summary-embed-iframe {
+    height: 50vh;
   }
 }
 

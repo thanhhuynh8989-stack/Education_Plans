@@ -991,7 +991,12 @@ window.ReportsModule = {
   },
 
   _lastSummaryResult: null,
-  SUMMARY_BATCH_SIZE: 5,
+  _summaryResumeState: null,
+  _summaryCancelRequested: false,
+  _summaryElapsedTimer: null,
+  _summaryEmbedOpen: false,
+  SUMMARY_BATCH_SIZE: 2,
+  SUMMARY_AUTO_EMBED_THRESHOLD: 8,
 
   _buildCurrentScopeHint() {
     const khoa = document.getElementById("filterKhoaSelect")?.value || "";
@@ -1008,12 +1013,14 @@ window.ReportsModule = {
     return "TOÀN TRƯỜNG";
   },
 
-  _openSummaryDialog(titleText, bodyHtml) {
+  _openSummaryDialog(titleText, bodyHtml, options = {}) {
     const dlg = document.getElementById("summaryReportModal");
     const titleEl = document.getElementById("summaryReportModalTitle");
     const bodyEl = document.getElementById("summaryReportModalBody");
     if (!dlg || !bodyEl) return;
     if (titleEl && titleText) titleEl.textContent = titleText;
+    dlg.classList.toggle("dialog-xl", Boolean(options.wide));
+    dlg.classList.toggle("dialog-lg", !options.wide);
     bodyEl.innerHTML = bodyHtml;
     if (typeof dlg.showModal === "function") {
       if (!dlg.open) dlg.showModal();
@@ -1023,6 +1030,10 @@ window.ReportsModule = {
   },
 
   closeSummaryModal() {
+    if (this._isRunningBatchStats) {
+      window.AppUtils.toast("⏳ Tiến trình thống kê vẫn đang chạy ngầm. Bạn có thể bấm 'Dừng sau lô hiện tại' nếu muốn hủy.", "info", 3800);
+      return;
+    }
     const dlg = document.getElementById("summaryReportModal");
     if (!dlg) return;
     if (typeof dlg.close === "function" && dlg.open) dlg.close();
@@ -1035,6 +1046,24 @@ window.ReportsModule = {
       return;
     }
     this._renderSummaryResultModal(this._lastSummaryResult);
+  },
+
+  _renderEmptySelectionModal() {
+    const html = `
+      <div class="summary-alert-box is-warn">
+        <div class="summary-alert-title">☑️ Chưa chọn giảng viên nào để thống kê</div>
+        <p class="summary-alert-desc">
+          Vui lòng tick chọn giảng viên trên từng thẻ hoặc bấm <strong>"Chọn toàn bộ"</strong> / <strong>"🔒 Chỉ chọn đã khóa"</strong> ở thanh chọn phía trên danh sách.
+        </p>
+      </div>
+      <div class="summary-modal-footer-actions">
+        <button type="button" class="btn-secondary" onclick="window.ReportsModule.closeSummaryModal()">Đóng</button>
+        <button type="button" class="btn-primary" onclick="window.ReportsModule.closeSummaryModal(); window.TeachersModule.selectOnlyLockedVisible();">
+          🔒 Chọn nhanh tất cả GV đã khóa
+        </button>
+      </div>
+    `;
+    this._openSummaryDialog("📊 Thống kê Mẫu tổng hợp", html);
   },
 
   _renderUnlockedBlockerModal(unlockedList, totalSelected) {
@@ -1053,7 +1082,7 @@ window.ReportsModule = {
         <div class="summary-alert-title">🔒 Chưa thể chạy thống kê tổng hợp — Còn ${unlockedList.length}/${totalSelected} giảng viên chưa khóa</div>
         <p class="summary-alert-desc">
           Theo quy định, <strong>tất cả giảng viên được tick chọn phải ở trạng thái ĐÃ KHÓA (LOCK)</strong> trước khi gộp vào mẫu tổng hợp (KL 04, KL 02, KL 03).
-          Vui lòng khóa các giảng viên bên dưới hoặc bấm <em>"🔒 Chỉ chọn đã khóa"</em> trên thanh chọn.
+          Vui lòng khóa các giảng viên bên dưới hoặc bấm <em>"🔒 Chỉ chọn đã khóa"</em>.
         </p>
       </div>
       <div class="table-wrapper summary-unlocked-wrap">
@@ -1079,11 +1108,202 @@ window.ReportsModule = {
     this._openSummaryDialog("⚠️ Chưa khóa hết danh sách giảng viên đã chọn", html);
   },
 
+  _renderSummaryConfirmModal(selectedList, scopeHint) {
+    const esc = window.AppUtils.escapeHtml;
+    const count = selectedList.length;
+    const batchSize = this.SUMMARY_BATCH_SIZE || 2;
+    const totalBatches = Math.max(1, Math.ceil(count / batchSize));
+    const estSeconds = 12 + count * 5;
+    const estLabel = estSeconds >= 60
+      ? `~${Math.ceil(estSeconds / 60)} phút`
+      : `~${estSeconds} giây`;
+    const autoEmbedNote = count >= this.SUMMARY_AUTO_EMBED_THRESHOLD
+      ? `<div class="summary-tip-pill">💡 Danh sách có <strong>${count} GV</strong> — Hệ thống sẽ chia thành <strong>${totalBatches} lô nhỏ</strong> (${batchSize} GV/lô) chống quá hạn và tự động mở khung <strong>Xem trực tiếp (Embed)</strong> khi hoàn tất.</div>`
+      : "";
+
+    const html = `
+      <div class="summary-hero-card">
+        <div class="summary-file-name">📊 Xác nhận xuất File Thống kê Tổng hợp theo Mẫu chuẩn</div>
+        <div class="summary-scope-meta">Phạm vi: <strong>${esc(scopeHint)}</strong> • <strong>${count} giảng viên</strong> (100% đã khóa 🔒)</div>
+      </div>
+      <ul class="summary-confirm-list">
+        <li>📗 Tạo file Google Sheet mới lưu vào thư mục <strong>KLĐT_THONG_KE</strong> trên Google Drive.</li>
+        <li>📑 Gộp đủ <strong>3 bảng tổng hợp chuẩn</strong>: <strong>Tổng hợp KLĐT (Mẫu KL 04)</strong>, <strong>Tổng hợp KLGD (Mẫu KL 02)</strong>, <strong>Tổng hợp KLHD (Mẫu KL 03)</strong> + <strong>${count} bảng kê cá nhân (KL 01a/01b)</strong>.</li>
+        <li>🧮 Tự sắp xếp theo <strong>Khoa → Bộ môn</strong>, giữ nguyên 4 khung chữ ký mẫu gốc và đối soát số liệu 3 chiều.</li>
+        <li>⏱️ Thời gian dự kiến: <strong>${estLabel}</strong> (${totalBatches} lô xử lý — có thanh tiến trình trực tiếp &amp; tự thử lại nếu nghẽn mạng).</li>
+      </ul>
+      ${autoEmbedNote}
+      <div class="summary-modal-footer-actions">
+        <button type="button" class="btn-secondary" onclick="window.ReportsModule.closeSummaryModal()">Hủy</button>
+        <button type="button" id="btnConfirmStartSummary" class="btn-success" onclick="window.ReportsModule.startSummaryExecution()">
+          🚀 Bắt đầu Thống kê Tổng hợp (${count} GV)
+        </button>
+      </div>
+    `;
+    this._openSummaryDialog("📊 Xác nhận chạy Thống kê Tổng hợp", html);
+  },
+
+  _stopSummaryTimer() {
+    if (this._summaryElapsedTimer) {
+      clearInterval(this._summaryElapsedTimer);
+      this._summaryElapsedTimer = null;
+    }
+  },
+
+  _renderSummaryLoadingModal(totalCount, totalBatches, scopeHint, isResume = false) {
+    const esc = window.AppUtils.escapeHtml;
+    const html = `
+      <div class="summary-loading-card">
+        <div class="summary-loading-top">
+          <div class="summary-spinner" aria-hidden="true"></div>
+          <div class="summary-loading-meta">
+            <div id="summaryModalStepBadge" class="summary-step-badge">${isResume ? "🔄 Đang tiếp tục tổng hợp" : "Bước 1/3 • Khởi tạo file mẫu"}</div>
+            <div id="summaryModalStatusText" class="summary-loading-title">Đang chuẩn bị dữ liệu tổng hợp cho ${totalCount} giảng viên...</div>
+            <div class="summary-loading-sub">Phạm vi: <strong>${esc(scopeHint)}</strong> • Chia <strong>${totalBatches} lô nhỏ</strong> chống quá hạn • <span id="summaryElapsedText">⏱️ 00:00</span></div>
+          </div>
+          <div id="summaryModalPctText" class="summary-pct-big">0%</div>
+        </div>
+        <div class="summary-progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="summaryModalProgressTrack">
+          <div id="summaryModalProgressBar" class="summary-progress-fill" style="width: 4%;"></div>
+        </div>
+        <div id="summaryModalLiveLog" class="summary-live-log" aria-live="polite"></div>
+        <div class="summary-modal-footer-actions">
+          <button type="button" id="btnCancelSummaryRun" class="btn-danger-soft btn-sm" onclick="window.ReportsModule.requestCancelSummary()">
+            ⏹️ Dừng sau lô hiện tại
+          </button>
+        </div>
+      </div>
+    `;
+    this._openSummaryDialog("⏳ Đang xuất File Thống kê Tổng hợp...", html);
+  },
+
+  _updateSummaryLoadingUI(pct, stepBadge, statusText, logEntry = null) {
+    const clamped = Math.max(0, Math.min(100, Math.round(pct)));
+    const bar = document.getElementById("summaryModalProgressBar");
+    const pctEl = document.getElementById("summaryModalPctText");
+    const track = document.getElementById("summaryModalProgressTrack");
+    const badgeEl = document.getElementById("summaryModalStepBadge");
+    const textEl = document.getElementById("summaryModalStatusText");
+    const logEl = document.getElementById("summaryModalLiveLog");
+
+    if (bar) bar.style.width = `${clamped}%`;
+    if (pctEl) pctEl.textContent = `${clamped}%`;
+    if (track) track.setAttribute("aria-valuenow", String(clamped));
+    if (badgeEl && stepBadge) badgeEl.textContent = stepBadge;
+    if (textEl && statusText) textEl.textContent = statusText;
+
+    if (logEl && logEntry) {
+      const div = document.createElement("div");
+      div.className = "summary-log-line";
+      div.textContent = logEntry;
+      logEl.appendChild(div);
+      logEl.scrollTop = logEl.scrollHeight;
+    }
+
+    // Đồng bộ cả thanh tiến trình phía ngoài Tab 1
+    const progBar = document.getElementById("syncProgressBar");
+    const progPct = document.getElementById("syncProgressPercent");
+    const progLbl = document.getElementById("syncProgressLabel");
+    const progTrack = document.getElementById("syncProgressTrack");
+    if (progBar) {
+      progBar.classList.remove("is-indeterminate");
+      progBar.style.width = `${clamped}%`;
+    }
+    if (progPct) progPct.textContent = `${clamped}%`;
+    if (progTrack) progTrack.setAttribute("aria-valuenow", String(clamped));
+    if (progLbl && statusText) progLbl.textContent = statusText;
+  },
+
+  requestCancelSummary() {
+    this._summaryCancelRequested = true;
+    const cancelBtn = document.getElementById("btnCancelSummaryRun");
+    if (cancelBtn) {
+      cancelBtn.disabled = true;
+      cancelBtn.textContent = "⏳ Đang dừng sau lô hiện tại...";
+    }
+    window.AppUtils.toast("Sẽ dừng an toàn ngay sau khi lô hiện tại hoàn tất.", "info", 3000);
+  },
+
+  _renderSummaryErrorModal(errMsg, resumeState) {
+    const esc = window.AppUtils.escapeHtml;
+    const canResume = Boolean(resumeState && resumeState.reportFileId && resumeState.nextIndex < resumeState.orderedMaGvList.length);
+    const doneCount = resumeState ? resumeState.nextIndex : 0;
+    const totalCount = resumeState ? resumeState.orderedMaGvList.length : 0;
+    const partialLink = resumeState && resumeState.sheetUrl
+      ? `<a class="btn-outline" href="${esc(resumeState.sheetUrl)}" target="_blank" rel="noopener noreferrer">🔗 Mở file đang tổng hợp dở</a>`
+      : "";
+    const resumeBtn = canResume
+      ? `<button type="button" class="btn-primary" onclick="window.ReportsModule.resumeSummaryExecution()">🔄 Tiếp tục từ GV ${doneCount + 1}/${totalCount}</button>`
+      : "";
+
+    const html = `
+      <div class="summary-alert-box is-danger">
+        <div class="summary-alert-title">❌ Quá trình thống kê tổng hợp bị gián đoạn</div>
+        <p class="summary-alert-desc">${esc(errMsg || "Không nhận được phản hồi từ máy chủ Google Apps Script.")}</p>
+        ${canResume ? `<p class="summary-alert-desc" style="margin-top:6px;">Tiến độ đã lưu an toàn trên Google Drive: <strong>${doneCount}/${totalCount} giảng viên</strong>. Bạn có thể bấm <strong>Tiếp tục</strong> để gộp nốt các GV còn lại mà không cần chạy lại từ đầu.</p>` : ""}
+      </div>
+      <div class="summary-modal-footer-actions">
+        <button type="button" class="btn-secondary" onclick="window.ReportsModule.closeSummaryModal()">Đóng</button>
+        ${partialLink}
+        ${resumeBtn}
+      </div>
+    `;
+    this._openSummaryDialog("⚠️ Thống kê Tổng hợp bị gián đoạn", html);
+  },
+
+  toggleSummaryEmbed(forceState = null) {
+    const wrap = document.getElementById("summaryEmbedContainer");
+    const btn = document.getElementById("btnToggleSummaryEmbed");
+    const dlg = document.getElementById("summaryReportModal");
+    if (!wrap) return;
+    const nextOpen = forceState !== null ? Boolean(forceState) : wrap.hidden;
+    wrap.hidden = !nextOpen;
+    this._summaryEmbedOpen = nextOpen;
+    if (dlg) {
+      dlg.classList.toggle("dialog-xl", nextOpen);
+      dlg.classList.toggle("dialog-lg", !nextOpen);
+    }
+    if (btn) {
+      btn.textContent = nextOpen ? "🔽 Ẩn khung xem trực tiếp (Embed)" : "👁️ Xem trực tiếp bảng tổng hợp (Embed)";
+    }
+    if (nextOpen) {
+      const iframe = document.getElementById("summaryEmbedIframe");
+      if (iframe && !iframe.getAttribute("src") && this._lastSummaryResult) {
+        this.switchSummaryEmbedTab("all");
+      }
+    }
+  },
+
+  switchSummaryEmbedTab(target = "all") {
+    const resObj = this._lastSummaryResult;
+    const iframe = document.getElementById("summaryEmbedIframe");
+    if (!resObj || !iframe) return;
+
+    const urlMap = {
+      all: resObj.embedPreviewUrl || `https://docs.google.com/spreadsheets/d/${resObj.reportFileId}/preview`,
+      kldt: resObj.embedKldtUrl || resObj.embedPreviewUrl,
+      klgd: resObj.embedKlgdUrl || resObj.embedPreviewUrl,
+      klhd: resObj.embedKlhdUrl || resObj.embedPreviewUrl
+    };
+    const nextUrl = urlMap[target] || urlMap.all;
+    iframe.setAttribute("src", nextUrl);
+
+    document.querySelectorAll("[data-embed-tab]").forEach(el => {
+      const active = el.dataset.embedTab === target;
+      el.classList.toggle("active", active);
+      el.setAttribute("aria-selected", active ? "true" : "false");
+    });
+  },
+
   _renderSummaryResultModal(result) {
     const esc = window.AppUtils.escapeHtml;
     const fmt = (n) => window.AppUtils.formatNumber(n, 2);
     const rec = result.reconciliation || {};
     const isMatched = Boolean(rec.isAllMatched);
+    const teacherCount = Number(rec.teacherCount || 0);
+    const autoEmbed = teacherCount >= this.SUMMARY_AUTO_EMBED_THRESHOLD;
+    this._summaryEmbedOpen = autoEmbed;
+
     const matchBadge = isMatched
       ? '<span class="summary-match-badge is-ok">✅ Khớp số liệu 3 chiều (KL 04 ↔ KL 02 ↔ KL 03)</span>'
       : '<span class="summary-match-badge is-warn">⚠️ Có chênh lệch nhỏ giữa các bảng — Vui lòng kiểm tra trên Google Sheet</span>';
@@ -1100,16 +1320,19 @@ window.ReportsModule = {
 
     const driveNote = result.driveFolderMoved
       ? `📂 Đã lưu vào thư mục Google Drive: <strong>${esc(result.driveFolderName || "KLĐT_THONG_KE")}</strong>`
-      : (result.needsDriveAuth
-        ? `ℹ️ File đã tạo trên Google Drive (chưa tự chuyển vào thư mục <strong>KLĐT_THONG_KE</strong> do chưa cấp quyền <code>DriveApp</code> — quản trị có thể chạy <code>authorizeSummaryReportPermissions</code> 1 lần trên GAS Editor).`
-        : `📂 Đã lưu file Google Sheet tổng hợp trên Google Drive.`);
+      : `📂 Đã lưu file Google Sheet tổng hợp trên Google Drive.`;
+
+    const embedSrc = result.embedPreviewUrl || `https://docs.google.com/spreadsheets/d/${result.reportFileId}/preview`;
+    const largeHint = autoEmbed
+      ? `<div class="summary-tip-pill">📑 Báo cáo có <strong>${teacherCount} giảng viên</strong> (${rec.totalSheetsCount || 0} sheet) — Đã mở sẵn khung <strong>Xem trực tiếp (Embed)</strong> bên dưới để xem nhanh toàn bộ mẫu tổng hợp &amp; từng giảng viên.</div>`
+      : "";
 
     const html = `
       <div class="summary-hero-card">
         <div class="summary-hero-top">
           <div>
             <div class="summary-file-name">📗 ${esc(result.reportName || "THONG_KE_CHUNG")}</div>
-            <div class="summary-scope-meta">Phạm vi: <strong>${esc(result.scopeLabel || "TOÀN TRƯỜNG")}</strong> • <strong>${rec.teacherCount || 0}</strong> giảng viên • <strong>${rec.totalSheetsCount || 0}</strong> sheet (KL 04, KL 02, KL 03 + bảng kê cá nhân)</div>
+            <div class="summary-scope-meta">Phạm vi: <strong>${esc(result.scopeLabel || "TOÀN TRƯỜNG")}</strong> • <strong>${teacherCount}</strong> giảng viên • <strong>${rec.totalSheetsCount || 0}</strong> sheet (KL 04, KL 02, KL 03 + bảng kê cá nhân)</div>
           </div>
           ${matchBadge}
         </div>
@@ -1141,14 +1364,17 @@ window.ReportsModule = {
 
       <div class="summary-actions-section">
         <div class="summary-action-row">
-          <a class="btn-primary" href="${esc(result.sheetUrl)}" target="_blank" rel="noopener noreferrer">
-            🔗 Mở Google Sheet tổng hợp
+          <button type="button" id="btnToggleSummaryEmbed" class="btn-primary" onclick="window.ReportsModule.toggleSummaryEmbed()">
+            ${autoEmbed ? "🔽 Ẩn khung xem trực tiếp (Embed)" : "👁️ Xem trực tiếp bảng tổng hợp (Embed)"}
+          </button>
+          <a class="btn-outline" href="${esc(result.sheetUrl)}" target="_blank" rel="noopener noreferrer">
+            🔗 Mở Google Sheet (Tab mới)
           </a>
           <button type="button" class="btn-success" data-summary-dl="xlsx:all" onclick="window.ReportsModule.downloadSummaryFile('xlsx', 'all', this)">
             📥 Tải Excel (.xlsx)
           </button>
           <button type="button" class="btn-info" data-summary-dl="pdf:all" onclick="window.ReportsModule.downloadSummaryFile('pdf', 'all', this)">
-            📄 Tải PDF Toàn bộ (KL 04 + 02 + 03 + Cá nhân)
+            📄 Tải PDF Toàn bộ
           </button>
         </div>
         <div class="summary-sub-actions">
@@ -1157,6 +1383,19 @@ window.ReportsModule = {
           <button type="button" class="btn-outline btn-sm" onclick="window.ReportsModule.downloadSummaryFile('pdf', 'klgd', this)">📄 PDF Mẫu KL 02</button>
           <button type="button" class="btn-outline btn-sm" onclick="window.ReportsModule.downloadSummaryFile('pdf', 'klhd', this)">📄 PDF Mẫu KL 03</button>
         </div>
+        <div id="summaryDownloadStatus" class="summary-dl-status" hidden></div>
+      </div>
+
+      ${largeHint}
+
+      <div id="summaryEmbedContainer" class="summary-embed-wrap" ${autoEmbed ? "" : "hidden"}>
+        <div class="summary-embed-toolbar" role="tablist" aria-label="Chuyển sheet xem trực tiếp">
+          <button type="button" class="embed-tab-btn active" role="tab" aria-selected="true" data-embed-tab="all" onclick="window.ReportsModule.switchSummaryEmbedTab('all')">📑 Toàn bộ (Đủ các tab)</button>
+          <button type="button" class="embed-tab-btn" role="tab" aria-selected="false" data-embed-tab="kldt" onclick="window.ReportsModule.switchSummaryEmbedTab('kldt')">📊 Mẫu KL 04</button>
+          <button type="button" class="embed-tab-btn" role="tab" aria-selected="false" data-embed-tab="klgd" onclick="window.ReportsModule.switchSummaryEmbedTab('klgd')">📋 Mẫu KL 02</button>
+          <button type="button" class="embed-tab-btn" role="tab" aria-selected="false" data-embed-tab="klhd" onclick="window.ReportsModule.switchSummaryEmbedTab('klhd')">🧭 Mẫu KL 03</button>
+        </div>
+        <iframe id="summaryEmbedIframe" class="summary-embed-iframe" src="${autoEmbed ? esc(embedSrc) : ""}" title="Xem trực tiếp File Google Sheet Tổng hợp (Embed)" loading="lazy"></iframe>
       </div>
 
       ${warnBlock}
@@ -1166,7 +1405,7 @@ window.ReportsModule = {
       </div>
     `;
 
-    this._openSummaryDialog("✅ Hoàn thành Thống kê Tổng hợp (Mẫu KL 04 • KL 02 • KL 03)", html);
+    this._openSummaryDialog("✅ Hoàn thành Thống kê Tổng hợp (Mẫu KL 04 • KL 02 • KL 03)", html, { wide: autoEmbed });
   },
 
   async downloadSummaryFile(format = "xlsx", sheetTarget = "all", btnEl = null) {
@@ -1177,9 +1416,23 @@ window.ReportsModule = {
     }
 
     const origText = btnEl ? btnEl.textContent : "";
+    const statusEl = document.getElementById("summaryDownloadStatus");
+    const labelMap = {
+      "xlsx:all": "Excel (.xlsx) toàn bộ",
+      "pdf:all": "PDF toàn bộ (KL 04 + 02 + 03 + Cá nhân)",
+      "pdf:kldt": "PDF Mẫu KL 04",
+      "pdf:klgd": "PDF Mẫu KL 02",
+      "pdf:klhd": "PDF Mẫu KL 03"
+    };
+    const fileDesc = labelMap[`${format}:${sheetTarget}`] || format.toUpperCase();
+
     if (btnEl) {
       btnEl.disabled = true;
-      btnEl.textContent = "⏳ Đang xuất file...";
+      btnEl.textContent = "⏳ Đang xuất...";
+    }
+    if (statusEl) {
+      statusEl.hidden = false;
+      statusEl.innerHTML = `<span class="summary-mini-spinner"></span> Đang xuất file <strong>${window.AppUtils.escapeHtml(fileDesc)}</strong> từ Google Sheets, vui lòng đợi vài giây...`;
     }
 
     try {
@@ -1208,7 +1461,7 @@ window.ReportsModule = {
         if (dl.fallbackUrl) {
           window.open(dl.fallbackUrl, "_blank", "noopener,noreferrer");
         }
-        window.AppUtils.toast(dl.message || "Đang mở liên kết tải trực tiếp từ Google Sheets.", "info", 4500);
+        window.AppUtils.toast(dl.message || "File lớn — đang mở liên kết tải trực tiếp từ Google Sheets.", "info", 4500);
         return;
       }
 
@@ -1224,17 +1477,23 @@ window.ReportsModule = {
       a.click();
       document.body.removeChild(a);
       setTimeout(() => { try { URL.revokeObjectURL(blobUrl); } catch (_) {} }, 10000);
-      window.AppUtils.toast(`✅ Đã tải xuống ${a.download}!`, "success", 3500);
+      window.AppUtils.toast(`✅ Đã tải xuống ${a.download}!`, "success", 4000);
     } finally {
       if (btnEl) {
         btnEl.disabled = false;
         btnEl.textContent = origText;
       }
+      if (statusEl) {
+        statusEl.hidden = true;
+      }
     }
   },
 
   async exportBatchReport() {
-    if (this._isRunningBatchStats) return;
+    if (this._isRunningBatchStats) {
+      window.AppUtils.toast("⏳ Tiến trình thống kê tổng hợp đang chạy...", "info");
+      return;
+    }
     if (!this.isCurrentUserManager()) {
       window.AppUtils.toast("Chức năng thống kê tổng hợp chỉ dành cho cấp Quản lý (TBM, TK/PK, HT/PHT, Admin).", "warning");
       return;
@@ -1246,7 +1505,7 @@ window.ReportsModule = {
       : [];
 
     if (!selectedList || selectedList.length === 0) {
-      window.AppUtils.toast("Vui lòng tick chọn giảng viên (hoặc bấm 'Chọn toàn bộ') ở thanh chọn bên dưới trước khi chạy thống kê tổng hợp!", "warning", 4500);
+      this._renderEmptySelectionModal();
       return;
     }
 
@@ -1257,132 +1516,267 @@ window.ReportsModule = {
       return;
     }
 
+    // Mở popup xác nhận trực tiếp trong ứng dụng (KHÔNG dùng window.confirm vì bị chặn trong iframe SET@DTU!)
     const scopeHint = this._buildCurrentScopeHint();
-    const confirmMsg =
-      `Chạy THỐNG KÊ TỔNG HỢP THEO MẪU CHUẨN cho ${selectedList.length} giảng viên đã chọn?\n\n` +
-      `• Phạm vi: ${scopeHint}\n` +
-      `• Tạo file Google Sheet mới gồm: Tổng hợp KLĐT (KL 04), Tổng hợp KLGD (KL 02), Tổng hợp KLHD (KL 03) + ${selectedList.length} bảng kê cá nhân (KL 01a/01b)\n` +
-      `• Tự sắp xếp theo Khoa → Bộ môn, đối soát số liệu 3 chiều và cho tải Excel (.xlsx) / PDF.`;
+    this._pendingSummaryContext = {
+      selectedList: selectedList.slice(),
+      scopeHint
+    };
+    this._renderSummaryConfirmModal(selectedList, scopeHint);
+  },
 
-    if (!confirm(confirmMsg)) return;
+  async startSummaryExecution() {
+    const ctx = this._pendingSummaryContext;
+    if (!ctx || !ctx.selectedList || ctx.selectedList.length === 0) {
+      this.closeSummaryModal();
+      return;
+    }
+    this._summaryResumeState = null;
+    await this._runSummaryPipeline({
+      selectedList: ctx.selectedList,
+      scopeHint: ctx.scopeHint,
+      resumeState: null
+    });
+  },
+
+  async resumeSummaryExecution() {
+    if (!this._summaryResumeState) {
+      this.closeSummaryModal();
+      return;
+    }
+    await this._runSummaryPipeline({
+      selectedList: null,
+      scopeHint: this._summaryResumeState.scopeLabel,
+      resumeState: this._summaryResumeState
+    });
+  },
+
+  async _runSummaryPipeline({ selectedList, scopeHint, resumeState }) {
+    if (this._isRunningBatchStats) return;
 
     const progBox = document.getElementById("syncProgressContainer");
-    const progBar = document.getElementById("syncProgressBar");
-    const progPct = document.getElementById("syncProgressPercent");
-    const progLbl = document.getElementById("syncProgressLabel");
-    const progTrack = document.getElementById("syncProgressTrack");
     const btn = document.getElementById("btnBatchStats");
-
-    const setProgress = (pct, label) => {
-      const clamped = Math.max(0, Math.min(100, Math.round(pct)));
-      if (progBar) {
-        progBar.classList.remove("is-indeterminate");
-        progBar.style.width = `${clamped}%`;
-      }
-      if (progPct) progPct.textContent = `${clamped}%`;
-      if (progTrack) progTrack.setAttribute("aria-valuenow", String(clamped));
-      if (progLbl && label) progLbl.textContent = label;
-    };
+    const chunkSize = this.SUMMARY_BATCH_SIZE || 2;
+    const isResume = Boolean(resumeState && resumeState.reportFileId);
+    const totalInitCount = isResume ? resumeState.orderedMaGvList.length : selectedList.length;
+    const totalBatches = Math.max(1, Math.ceil(totalInitCount / chunkSize));
 
     this._isRunningBatchStats = true;
+    this._summaryCancelRequested = false;
     if (btn) {
       btn.disabled = true;
       btn.textContent = "⏳ Đang thống kê...";
     }
     if (progBox) progBox.hidden = false;
-    setProgress(5, `📊 Bước 1/3: Đang khởi tạo file mẫu tổng hợp cho ${selectedList.length} giảng viên...`);
+
+    this._renderSummaryLoadingModal(totalInitCount, totalBatches, scopeHint, isResume);
+    const startedAt = Date.now();
+    this._stopSummaryTimer();
+    this._summaryElapsedTimer = setInterval(() => {
+      const el = document.getElementById("summaryElapsedText");
+      if (!el) return;
+      const sec = Math.floor((Date.now() - startedAt) / 1000);
+      const mm = String(Math.floor(sec / 60)).padStart(2, "0");
+      const ss = String(sec % 60).padStart(2, "0");
+      el.textContent = `⏱️ ${mm}:${ss}`;
+    }, 1000);
+
+    let activeState = resumeState ? { ...resumeState } : null;
 
     try {
-      const maGvList = selectedList.map(t => t.maGV);
-      const initRes = await window.GasApi.call("initSummaryReport", {
-        maGvList,
-        scopeLabel: scopeHint
-      });
+      // --- BƯỚC 1/3: KHỞI TẠO FILE MẪU ---
+      if (!activeState) {
+        this._updateSummaryLoadingUI(
+          6,
+          "Bước 1/3 • Khởi tạo file mẫu chuẩn",
+          `Đang tạo file Google Sheet mẫu (KL 04, KL 02, KL 03) cho ${totalInitCount} giảng viên...`,
+          `⏳ Khởi tạo file tổng hợp (${scopeHint})...`
+        );
 
-      if (!initRes || !initRes.success) {
-        if (progBox) progBox.hidden = true;
-        if (initRes && initRes.code === "UNLOCKED_TEACHERS" && Array.isArray(initRes.unlockedTeachers)) {
-          this._renderUnlockedBlockerModal(initRes.unlockedTeachers, selectedList.length);
-          return;
-        }
-        window.AppUtils.toast("Lỗi khởi tạo thống kê: " + (initRes ? initRes.message : "Thất bại!"), "error", 6000);
-        return;
-      }
-
-      const reportFileId = initRes.reportFileId;
-      const orderedMaGvList = Array.isArray(initRes.orderedMaGvList) && initRes.orderedMaGvList.length > 0
-        ? initRes.orderedMaGvList
-        : maGvList;
-      const totalCount = orderedMaGvList.length;
-      const allWarnings = [];
-
-      // Bước 2/3: Xử lý theo lô nhỏ (5 GV/lô) để hiển thị tiến trình thực và tuyệt đối không bị timeout
-      const chunkSize = this.SUMMARY_BATCH_SIZE || 5;
-      for (let start = 0; start < totalCount; start += chunkSize) {
-        const batch = orderedMaGvList.slice(start, start + chunkSize);
-        const endIdx = Math.min(totalCount, start + batch.length);
-        const startPct = 12 + Math.floor((start / totalCount) * 76);
-        setProgress(startPct, `📊 Bước 2/3: Đang tổng hợp & gộp bảng kê cá nhân (${start + 1}–${endIdx}/${totalCount} GV)...`);
-
-        const batchRes = await window.GasApi.call("appendSummaryBatch", {
-          reportFileId,
-          maGvBatch: batch,
-          startOrderIndex: start
+        const maGvList = selectedList.map(t => t.maGV);
+        const initRes = await window.GasApi.call("initSummaryReport", {
+          maGvList,
+          scopeLabel: scopeHint
         });
 
-        if (!batchRes || !batchRes.success) {
+        if (!initRes || !initRes.success) {
+          this._stopSummaryTimer();
+          this._isRunningBatchStats = false;
           if (progBox) progBox.hidden = true;
-          window.AppUtils.toast(
-            `Lỗi khi xử lý lô GV ${start + 1}–${endIdx}: ` + (batchRes ? batchRes.message : "Mất kết nối máy chủ!"),
-            "error",
-            6500
-          );
+          if (initRes && initRes.code === "UNLOCKED_TEACHERS" && Array.isArray(initRes.unlockedTeachers)) {
+            this._renderUnlockedBlockerModal(initRes.unlockedTeachers, selectedList.length);
+            return;
+          }
+          const errMsg = (initRes && initRes.message) || "Không khởi tạo được file mẫu tổng hợp!";
+          window.AppUtils.toast("❌ " + errMsg, "error", 6000);
+          this._renderSummaryErrorModal(errMsg, null);
+          return;
+        }
+
+        const orderedMaGvList = Array.isArray(initRes.orderedMaGvList) && initRes.orderedMaGvList.length > 0
+          ? initRes.orderedMaGvList
+          : maGvList;
+
+        activeState = {
+          reportFileId: initRes.reportFileId,
+          reportName: initRes.reportName,
+          sheetUrl: initRes.sheetUrl,
+          scopeLabel: initRes.scopeLabel || scopeHint,
+          driveFolderMoved: initRes.driveFolderMoved,
+          driveFolderName: initRes.driveFolderName,
+          needsDriveAuth: initRes.needsDriveAuth,
+          orderedMaGvList,
+          nextIndex: 0,
+          warnings: []
+        };
+        this._summaryResumeState = activeState;
+
+        this._updateSummaryLoadingUI(
+          14,
+          "Bước 1/3 • Hoàn tất khởi tạo",
+          `Đã tạo ${initRes.reportName}. Chuẩn bị gộp ${orderedMaGvList.length} giảng viên...`,
+          `✅ Đã tạo file ${initRes.reportName} (${initRes.driveFolderMoved ? "thư mục " + initRes.driveFolderName : "Google Drive"}).`
+        );
+      } else {
+        this._updateSummaryLoadingUI(
+          14 + Math.floor((activeState.nextIndex / activeState.orderedMaGvList.length) * 74),
+          "🔄 Tiếp tục Bước 2/3",
+          `Đang tiếp tục gộp từ GV ${activeState.nextIndex + 1}/${activeState.orderedMaGvList.length}...`,
+          `🔄 Tiếp tục trên file ${activeState.reportName} (đã hoàn thành ${activeState.nextIndex} GV trước đó).`
+        );
+      }
+
+      // --- BƯỚC 2/3: GỘP TỪNG LÔ NHỎ (2 GV/LÔ + TỰ THỬ LẠI 1 LẦN NẾU LỖI TẠM THỜI) ---
+      const orderedMaGvList = activeState.orderedMaGvList;
+      const totalCount = orderedMaGvList.length;
+
+      for (let start = activeState.nextIndex; start < totalCount; start += chunkSize) {
+        if (this._summaryCancelRequested) {
+          this._stopSummaryTimer();
+          this._isRunningBatchStats = false;
+          if (progBox) progBox.hidden = true;
+          this._renderSummaryErrorModal("Bạn đã chủ động tạm dừng tiến trình tổng hợp.", activeState);
+          return;
+        }
+
+        const batch = orderedMaGvList.slice(start, start + chunkSize);
+        const endIdx = Math.min(totalCount, start + batch.length);
+        const batchNo = Math.floor(start / chunkSize) + 1;
+        const startPct = 14 + Math.floor((start / totalCount) * 74);
+
+        this._updateSummaryLoadingUI(
+          startPct,
+          `Bước 2/3 • Lô ${batchNo}/${totalBatches}`,
+          `Đang tổng hợp & gộp bảng kê cá nhân (GV ${start + 1}–${endIdx} / ${totalCount})...`
+        );
+
+        let batchRes = null;
+        for (let attempt = 0; attempt < 2; attempt++) {
+          if (attempt > 0) {
+            this._updateSummaryLoadingUI(
+              startPct,
+              `Bước 2/3 • Thử lại lô ${batchNo}/${totalBatches}`,
+              `Đang tự động thử lại lô ${batchNo}/${totalBatches} (chống trùng dữ liệu)...`,
+              `⚠️ Lô ${batchNo} phản hồi chậm, đang tự động thử lại lần 2...`
+            );
+            await new Promise(r => setTimeout(r, 1500));
+          }
+          batchRes = await window.GasApi.call("appendSummaryBatch", {
+            reportFileId: activeState.reportFileId,
+            maGvBatch: batch,
+            startOrderIndex: start
+          });
+          if (batchRes && batchRes.success) break;
+          const retryable = !batchRes || batchRes.timeout || batchRes.networkError;
+          if (!retryable) break;
+        }
+
+        if (!batchRes || !batchRes.success) {
+          this._stopSummaryTimer();
+          this._isRunningBatchStats = false;
+          if (progBox) progBox.hidden = true;
+          const errMsg = `Lỗi ở lô ${batchNo}/${totalBatches} (GV ${start + 1}–${endIdx}): ` +
+            ((batchRes && batchRes.message) || "Hết thời gian chờ từ Google Apps Script.");
+          window.AppUtils.toast("❌ " + errMsg, "error", 6500);
+          this._renderSummaryErrorModal(errMsg, activeState);
           return;
         }
 
         if (Array.isArray(batchRes.warnings) && batchRes.warnings.length > 0) {
-          allWarnings.push(...batchRes.warnings);
+          activeState.warnings.push(...batchRes.warnings);
         }
+        activeState.nextIndex = endIdx;
+        this._summaryResumeState = activeState;
 
-        const donePct = 12 + Math.floor((endIdx / totalCount) * 76);
-        setProgress(donePct, `📊 Bước 2/3: Đã gộp xong ${endIdx}/${totalCount} giảng viên...`);
+        const namesText = Array.isArray(batchRes.processedNames) && batchRes.processedNames.length > 0
+          ? batchRes.processedNames.join(", ")
+          : `GV ${start + 1}–${endIdx}`;
+        const donePct = 14 + Math.floor((endIdx / totalCount) * 74);
+        this._updateSummaryLoadingUI(
+          donePct,
+          `Bước 2/3 • Đã xong ${endIdx}/${totalCount} GV`,
+          `Đã gộp xong ${endIdx}/${totalCount} giảng viên...`,
+          `✅ Lô ${batchNo}/${totalBatches} (${namesText}): +${batchRes.klgdAdded || 0} dòng KL 02, +${batchRes.klhdAdded || 0} dòng KL 03.`
+        );
       }
 
-      // Bước 3/3: Hoàn thiện công thức tổng, ẩn dòng đệm và đối soát 3 chiều
-      setProgress(92, "🧮 Bước 3/3: Đang hoàn thiện định dạng in & đối soát số liệu 3 chiều (KL 04 ↔ KL 02 ↔ KL 03)...");
-      const finalRes = await window.GasApi.call("finalizeSummaryReport", { reportFileId });
+      // --- BƯỚC 3/3: HOÀN THIỆN & ĐỐI SOÁT 3 CHIỀU ---
+      this._updateSummaryLoadingUI(
+        92,
+        "Bước 3/3 • Đối soát 3 chiều",
+        "Đang tính công thức tổng, định dạng in & đối soát số liệu (KL 04 ↔ KL 02 ↔ KL 03)...",
+        "🧮 Đang hoàn thiện công thức tổng và đối soát số liệu 3 chiều..."
+      );
+
+      let finalRes = null;
+      for (let fAttempt = 0; fAttempt < 2; fAttempt++) {
+        if (fAttempt > 0) await new Promise(r => setTimeout(r, 1500));
+        finalRes = await window.GasApi.call("finalizeSummaryReport", { reportFileId: activeState.reportFileId });
+        if (finalRes && finalRes.success) break;
+        if (!finalRes || (!finalRes.timeout && !finalRes.networkError)) break;
+      }
 
       if (!finalRes || !finalRes.success) {
+        this._stopSummaryTimer();
+        this._isRunningBatchStats = false;
         if (progBox) progBox.hidden = true;
-        window.AppUtils.toast("Lỗi hoàn thiện báo cáo: " + (finalRes ? finalRes.message : "Thất bại!"), "error", 6000);
+        const errMsg = "Lỗi hoàn thiện báo cáo: " + ((finalRes && finalRes.message) || "Thất bại!");
+        window.AppUtils.toast("❌ " + errMsg, "error", 6500);
+        this._renderSummaryErrorModal(errMsg, activeState);
         return;
       }
 
       const fullResult = {
         ...finalRes,
-        scopeLabel: initRes.scopeLabel || scopeHint,
-        driveFolderMoved: initRes.driveFolderMoved,
-        driveFolderName: initRes.driveFolderName,
-        needsDriveAuth: initRes.needsDriveAuth,
-        warnings: allWarnings
+        scopeLabel: activeState.scopeLabel,
+        driveFolderMoved: activeState.driveFolderMoved,
+        driveFolderName: activeState.driveFolderName,
+        needsDriveAuth: activeState.needsDriveAuth,
+        warnings: activeState.warnings
       };
       this._lastSummaryResult = fullResult;
+      this._summaryResumeState = null;
 
       const lastBtn = document.getElementById("btnOpenLastSummary");
       if (lastBtn) lastBtn.hidden = false;
 
-      setProgress(100, `✅ Hoàn thành! Đã tạo ${fullResult.reportName} (${totalCount} GV).`);
-      window.AppUtils.toast(`✅ Đã xuất xong file tổng hợp ${fullResult.reportName}!`, "success", 4500);
+      this._updateSummaryLoadingUI(
+        100,
+        "✅ Hoàn thành 100%",
+        `Đã xuất thành công ${fullResult.reportName} (${totalCount} GV)!`,
+        `🎉 Hoàn thành! Tổng giờ quy chuẩn: ${window.AppUtils.formatNumber(fullResult.reconciliation?.totalHours || 0, 2)} giờ.`
+      );
+      window.AppUtils.toast(`✅ Đã xuất xong file tổng hợp ${fullResult.reportName}!`, "success", 5000);
 
+      this._stopSummaryTimer();
+      this._isRunningBatchStats = false;
       this._renderSummaryResultModal(fullResult);
 
       setTimeout(() => {
         if (progBox) progBox.hidden = true;
-        if (window.TeachersModule && typeof window.TeachersModule.reloadTeachersList === "function") {
-          window.TeachersModule.reloadTeachersList();
-        }
       }, 1200);
     } finally {
+      this._stopSummaryTimer();
       this._isRunningBatchStats = false;
       if (btn) {
         btn.disabled = false;
