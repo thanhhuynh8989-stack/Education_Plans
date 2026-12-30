@@ -6,6 +6,10 @@ window.GasApi = {
   _longRunningActions: new Set([
     "startBatchSync",
     "startBatchStatistics",
+    "initSummaryReport",
+    "appendSummaryBatch",
+    "finalizeSummaryReport",
+    "downloadSummaryFile",
     "importTkbData",
     "saveTeacherDetails",
     "previewPersonalReport",

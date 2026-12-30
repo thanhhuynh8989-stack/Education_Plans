@@ -146,12 +146,21 @@ function handleStartBatchSync(user, payload) {
 
 function handleStartBatchStatistics(user, payload) {
   assertCanManageCourse(user);
-  const list = payload.maGvList || [];
+  const requestedList = Array.isArray(payload.maGvList) ? payload.maGvList : [];
+  const allAccounts = loadAccountsFromSetDtu();
+  const allowedAccounts = filterAccountsByUserScope_(user, allAccounts);
+  const allowedSet = {};
+  allowedAccounts.forEach(a => { allowedSet[String(a.maGV || "").trim().toUpperCase()] = true; });
+  const list = requestedList.filter(m => allowedSet[String(m || "").trim().toUpperCase()]);
+  if (!list.length) {
+    return { success: false, message: "Không có giảng viên hợp lệ trong phạm vi quản lý của bạn." };
+  }
+
   const ss = getMasterSpreadsheet();
   const cfgSheet = ss.getSheetByName(APP_CFG.SHEET_CONFIG);
   const dsSs = getSetDtuSpreadsheet();
   const wsDsGv = dsSs.getSheetByName(APP_CFG.SHEET_DS_GV) || dsSs.getSheets()[0];
-  const cfgMap = getTeacherConfigMap();
+  const cfgMap = getTeacherConfigMap(allAccounts);
 
   let count = 0;
   let errCount = 0;

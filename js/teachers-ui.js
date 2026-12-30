@@ -4,6 +4,7 @@
 window.TeachersModule = {
   allTeachers: [],
   filteredTeachers: [],
+  selectedMaGvs: new Set(),
   globalIsMasterLocked: false,
   _isSyncing: false,
   _eventsBound: false,
@@ -19,6 +20,7 @@ window.TeachersModule = {
     const selBm = document.getElementById("filterBoMonSelect");
     const selStatus = document.getElementById("filterStatusSelect");
     const selSort = document.getElementById("sortTeachersSelect");
+    const chkSelectAll = document.getElementById("chkSelectAllTeachers");
 
     const debouncedFilter = window.AppUtils
       ? window.AppUtils.debounce(() => this.filterTeachers(), 160)
@@ -34,10 +36,29 @@ window.TeachersModule = {
     if (selBm) selBm.addEventListener("change", () => this.filterTeachers());
     if (selStatus) selStatus.addEventListener("change", () => this.filterTeachers());
     if (selSort) selSort.addEventListener("change", () => this.filterTeachers());
+    if (chkSelectAll) {
+      chkSelectAll.addEventListener("change", () => {
+        this.toggleSelectAllVisible(chkSelectAll.checked);
+      });
+    }
 
-    // Event delegation cho toàn bộ nút trên thẻ giảng viên (chống XSS inline onclick)
+    // Event delegation cho toàn bộ nút & checkbox trên thẻ giảng viên (chống XSS inline onclick)
     const container = document.getElementById("teachersListContainer");
     if (container) {
+      container.addEventListener("change", (e) => {
+        const selChk = e.target.closest("input[data-action='toggle-select']");
+        if (selChk) {
+          const code = String(selChk.dataset.magv || "").trim().toUpperCase();
+          if (code) {
+            if (selChk.checked) this.selectedMaGvs.add(code);
+            else this.selectedMaGvs.delete(code);
+            const card = selChk.closest(".teacher-card");
+            if (card) card.classList.toggle("is-selected", selChk.checked);
+            this.updateSelectionBarUI();
+          }
+        }
+      });
+
       container.addEventListener("click", (e) => {
         const retryBtn = e.target.closest("[data-action='retry-load-teachers']");
         if (retryBtn) {
@@ -322,6 +343,106 @@ window.TeachersModule = {
     this.filteredTeachers = list;
     this.updateKpiStrip(list);
     this.renderTeachersGrid(list);
+    this.updateSelectionBarUI();
+  },
+
+  getSelectedFilteredTeachers() {
+    const list = Array.isArray(this.filteredTeachers) ? this.filteredTeachers : [];
+    return list.filter(t => this.selectedMaGvs.has(String(t.maGV || "").trim().toUpperCase()));
+  },
+
+  toggleSelectAllVisible(checked) {
+    const list = Array.isArray(this.filteredTeachers) ? this.filteredTeachers : [];
+    list.forEach(t => {
+      const code = String(t.maGV || "").trim().toUpperCase();
+      if (!code) return;
+      if (checked) this.selectedMaGvs.add(code);
+      else this.selectedMaGvs.delete(code);
+    });
+    this.renderTeachersGrid(list);
+    this.updateSelectionBarUI();
+  },
+
+  selectOnlyLockedVisible() {
+    const list = Array.isArray(this.filteredTeachers) ? this.filteredTeachers : [];
+    let lockedFound = 0;
+    list.forEach(t => {
+      const code = String(t.maGV || "").trim().toUpperCase();
+      if (!code) return;
+      if (this.isTeacherEffectivelyLocked(t)) {
+        this.selectedMaGvs.add(code);
+        lockedFound++;
+      } else {
+        this.selectedMaGvs.delete(code);
+      }
+    });
+    this.renderTeachersGrid(list);
+    this.updateSelectionBarUI();
+    if (window.AppUtils) {
+      if (lockedFound > 0) {
+        window.AppUtils.toast(`🔒 Đã chọn nhanh ${lockedFound} giảng viên đã khóa trong danh sách đang lọc.`, "info", 2800);
+      } else {
+        window.AppUtils.toast("Chưa có giảng viên nào ở trạng thái ĐÃ KHÓA trong danh sách hiện tại.", "warning", 3200);
+      }
+    }
+  },
+
+  clearSelection() {
+    const list = Array.isArray(this.filteredTeachers) ? this.filteredTeachers : [];
+    list.forEach(t => {
+      const code = String(t.maGV || "").trim().toUpperCase();
+      if (code) this.selectedMaGvs.delete(code);
+    });
+    this.renderTeachersGrid(list);
+    this.updateSelectionBarUI();
+  },
+
+  updateSelectionBarUI() {
+    const user = (window.AuthModule && window.AuthModule.currentUser) || {};
+    const canManage = !!(user.isAdmin || user.isManager);
+    const bar = document.getElementById("teachersSelectionBar");
+    if (bar) {
+      bar.hidden = !canManage || !this.filteredTeachers || this.filteredTeachers.length === 0;
+    }
+
+    const list = Array.isArray(this.filteredTeachers) ? this.filteredTeachers : [];
+    const selected = this.getSelectedFilteredTeachers();
+    const visibleCount = list.length;
+    const selectedCount = selected.length;
+    const unlockedSelected = selected.filter(t => !this.isTeacherEffectivelyLocked(t)).length;
+
+    const visEl = document.getElementById("selVisibleCount");
+    if (visEl) visEl.textContent = String(visibleCount);
+
+    const chkAll = document.getElementById("chkSelectAllTeachers");
+    if (chkAll) {
+      chkAll.checked = visibleCount > 0 && selectedCount === visibleCount;
+      chkAll.indeterminate = selectedCount > 0 && selectedCount < visibleCount;
+    }
+
+    const clearBtn = document.getElementById("btnClearSelection");
+    if (clearBtn) clearBtn.hidden = selectedCount === 0;
+
+    const badge = document.getElementById("selectionStatusBadge");
+    if (badge) {
+      badge.classList.remove("is-ready", "is-warn");
+      if (selectedCount === 0) {
+        badge.textContent = "Đã chọn: 0 GV (Tick chọn hoặc Chọn toàn bộ để thống kê)";
+      } else if (unlockedSelected === 0) {
+        badge.classList.add("is-ready");
+        badge.textContent = `✅ Đã chọn ${selectedCount}/${visibleCount} GV • 100% đã khóa — Sẵn sàng thống kê`;
+      } else {
+        badge.classList.add("is-warn");
+        badge.textContent = `⚠️ Đã chọn ${selectedCount}/${visibleCount} GV • Còn ${unlockedSelected} GV chưa khóa`;
+      }
+    }
+
+    const statsBtn = document.getElementById("btnBatchStats");
+    if (statsBtn && !statsBtn.disabled) {
+      statsBtn.textContent = selectedCount > 0
+        ? `📊 Thống kê Mẫu tổng hợp (${selectedCount})`
+        : "📊 Thống kê Mẫu tổng hợp";
+    }
   },
 
   updateKpiStrip(list) {
@@ -370,10 +491,12 @@ window.TeachersModule = {
 
     container.innerHTML = list.map(t => {
       const maGV = String(t.maGV || "");
+      const maKey = maGV.trim().toUpperCase();
       const hoTen = String(t.hoTen || "");
       const hours = window.AppUtils.parseNumber(t.gioQuyChuan, 0);
       const individualLocked = this.parseBool(t.isLocked);
       const isLocked = masterLocked || individualLocked;
+      const isSelected = canManage && this.selectedMaGvs.has(maKey);
       const pendingSync = this.isTeacherPendingSync(t);
 
       const lockPill = masterLocked
@@ -386,6 +509,12 @@ window.TeachersModule = {
         ? '<span class="pending-sync-pill" title="Có biến động lớp trên TKB mới">🔄 Chờ đồng bộ</span>'
         : "";
 
+      const selectChkHtml = canManage
+        ? `<label class="teacher-select-wrap" title="Tick chọn GV ${esc(hoTen)} vào danh sách thống kê">
+             <input type="checkbox" class="teacher-select-chk" data-action="toggle-select" data-magv="${esc(maGV)}" ${isSelected ? "checked" : ""} aria-label="Chọn giảng viên ${esc(hoTen)}">
+           </label>`
+        : "";
+
       const disableUnlockForManager = masterLocked && !user.isAdmin;
       const lockBtnHtml = canManage
         ? `<button type="button" class="btn-sm ${isLocked ? "btn-danger" : "btn-secondary"}"
@@ -396,12 +525,15 @@ window.TeachersModule = {
         : "";
 
       return `
-        <article class="teacher-card ${isLocked ? "is-locked" : ""}">
+        <article class="teacher-card ${isLocked ? "is-locked" : ""} ${isSelected ? "is-selected" : ""}">
           <div>
             <div class="teacher-card-top">
-              <div>
-                <span class="teacher-code">${esc(maGV)}</span> ${pendingPill}
-                <div class="teacher-title-line">${esc(hoTen)}</div>
+              <div class="teacher-card-head-left">
+                ${selectChkHtml}
+                <div>
+                  <span class="teacher-code">${esc(maGV)}</span> ${pendingPill}
+                  <div class="teacher-title-line">${esc(hoTen)}</div>
+                </div>
               </div>
               ${lockPill}
             </div>
@@ -537,6 +669,7 @@ window.TeachersModule = {
       if (target) target.isLocked = confirmedLock;
       this.updateKpiStrip(this.filteredTeachers);
       this.renderTeachersGrid(this.filteredTeachers);
+      this.updateSelectionBarUI();
       if (window.DetailsModule && typeof window.DetailsModule.syncLockStateFromGlobal === "function") {
         window.DetailsModule.syncLockStateFromGlobal();
       }
