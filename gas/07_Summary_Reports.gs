@@ -993,6 +993,16 @@ function handleFinalizeSummaryReport(user, payload) {
     kldtSheet.getRange(kldtTotalRow + 1, 42).setFormula("=SUM(AH" + kldtTotalRow + ":AO" + kldtTotalRow + ")");
     kldtSheet.getRange(kldtTotalRow + 2, 42).setFormula("=R" + kldtTotalRow + "+Z" + kldtTotalRow + "+AF" + kldtTotalRow + "+AO" + kldtTotalRow);
 
+    // Định dạng số nguyên ("0") cho các cột STT (A), Thâm niên (F), Số lớp (I), Số môn (J)
+    if (teacherCount > 0) {
+      try {
+        kldtSheet.getRange(10, 1, teacherCount, 1).setNumberFormat("0");
+        kldtSheet.getRange(10, 6, teacherCount, 1).setNumberFormat("0");
+        kldtSheet.getRange(10, 9, teacherCount, 2).setNumberFormat("0");
+        kldtSheet.getRange(kldtTotalRow, 9).setNumberFormat("0");
+      } catch (_) {}
+    }
+
     // Ẩn 2 dòng đệm trống (dòng 9 và dòng ngay trên TỔNG:)
     try { kldtSheet.hideRows(9, 1); } catch (_) {}
     if (kldtTotalRow - 1 > 9) {
@@ -1021,7 +1031,9 @@ function handleFinalizeSummaryReport(user, payload) {
     if (dataCount > 0) {
       const sttCol = [];
       for (let i = 1; i <= dataCount; i++) sttCol.push([i]);
-      sh.getRange(13, 1, dataCount, 1).setValues(sttCol);
+      const sttRng = sh.getRange(13, 1, dataCount, 1);
+      sttRng.setValues(sttCol);
+      try { sttRng.setNumberFormat("0"); } catch (_) {}
     }
     if (totalR >= 14) {
       sh.getRange(totalR, 17, 1, 3).setFormulas([[
