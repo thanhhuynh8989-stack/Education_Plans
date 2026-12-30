@@ -585,9 +585,14 @@ window.AuthModule = {
     if (window.TeachersModule) {
       window.TeachersModule.allTeachers = [];
       window.TeachersModule.filteredTeachers = [];
+      if (window.TeachersModule.selectedMaGvs && typeof window.TeachersModule.selectedMaGvs.clear === "function") {
+        window.TeachersModule.selectedMaGvs.clear();
+      }
       window.TeachersModule.globalIsMasterLocked = false;
       const masterBanner = document.getElementById("masterLockBanner");
       if (masterBanner) masterBanner.hidden = true;
+      const selBar = document.getElementById("teachersSelectionBar");
+      if (selBar) selBar.hidden = true;
     }
     if (window.CoursesModule) {
       window.CoursesModule.allClasses = [];
@@ -613,8 +618,11 @@ window.AuthModule = {
         window.ReportsModule._revokePdfBlobUrl();
       }
       window.ReportsModule._pdfPreviewData = null;
+      window.ReportsModule._lastSummaryResult = null;
       window.ReportsModule.currentDownloadUrl = "";
       window.ReportsModule._isExportingPdf = false;
+      const lastSummaryBtn = document.getElementById("btnOpenLastSummary");
+      if (lastSummaryBtn) lastSummaryBtn.hidden = true;
     }
 
     const pEl = document.getElementById("loginPass");

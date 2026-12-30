@@ -91,27 +91,7 @@ function handleGetAccessibleTeachers(user) {
   const cfgMap = getTeacherConfigMap(setDtuAccounts, cfgSnap);
 
   const scope = user.roleScope || resolveRoleScope_(user.kyHieuCV, user.chucVu, user.role);
-  const userMaUpper = String(user.maGV || "").trim().toUpperCase();
-  const userKhoa = String(user.khoa || "").trim();
-  const userBoMon = String(user.boMon || "").trim();
-
-  let filtered = setDtuAccounts;
-  if (scope === "ADMIN" || scope === "SCHOOL" || user.isAdmin) {
-    filtered = setDtuAccounts;
-  } else if (scope === "FACULTY") {
-    filtered = setDtuAccounts.filter(a =>
-      (userKhoa && String(a.khoa || "").trim() === userKhoa) ||
-      a.maGV.toUpperCase() === userMaUpper
-    );
-  } else if (scope === "DEPT") {
-    filtered = setDtuAccounts.filter(a =>
-      (userBoMon && String(a.boMon || "").trim() === userBoMon) ||
-      (!userBoMon && userKhoa && String(a.khoa || "").trim() === userKhoa) ||
-      a.maGV.toUpperCase() === userMaUpper
-    );
-  } else {
-    filtered = setDtuAccounts.filter(a => a.maGV.toUpperCase() === userMaUpper);
-  }
+  const filtered = filterAccountsByUserScope_(user, setDtuAccounts);
 
   const canViewSheetLink = Boolean(user && (user.isAdmin || user.isManager));
   const teachers = filtered.map(a => {

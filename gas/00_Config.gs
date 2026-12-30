@@ -13,6 +13,15 @@ const APP_CFG = {
   SHEET_TKB: "TKB",
   SHEET_DMHP: "DM_HOC_PHAN",
   SHEET_CONFIG: "CONFIG",
+  SHEET_CONFIG_THONGKE: "CONFIG_THONGKE",
+  SHEET_TONG_HOP_KLDT: "Tổng hợp KLĐT",
+  SHEET_TONG_HOP_KLGD: "Tổng hợp KLGD",
+  SHEET_TONG_HOP_KLHD: "Tổng hợp KLHD",
+  SHEET_HE_THONG_MA_MON: "HE_THONG_MA_MON",
+  SHEET_HS: "hs",
+
+  // Thư mục Google Drive lưu file thống kê tổng hợp (KLĐT_THONG_KE)
+  SUMMARY_OUTPUT_FOLDER_ID: "1L4X1QUIhXh_5pKhShaZMO0bADAVido74",
 
   // Cấu hình bảo mật & SSO
   SSO_SHARED_SECRET: PropertiesService.getScriptProperties().getProperty("SSO_SHARED_SECRET") || "TKB_AppA_AppB_SecretKey_2026@Secure!",

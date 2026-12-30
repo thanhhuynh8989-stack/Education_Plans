@@ -44,6 +44,8 @@ function loadAccountsFromSetDtu() {
   const colPass        = findExactCol(["pass", "mật khẩu", "password"], 12);
   const colKyHieuCV    = findExactCol(["ký hiệu chức vụ", "quyền", "role"], 15);
   const colTongGio     = findExactCol(["tổng giờ quy chuẩn"], 16);
+  const colXepLoai     = findExactCol(["xếp hạng thi đua", "xếp loại thi đua", "xếp loại", "xep loai"], 17); // Cột R (index 17)
+  const colNamBatDau   = findExactCol(["năm bắt đầu giảng dạy", "năm công tác", "thâm niên"], 18); // Cột S (index 18)
   const colFileThongKe = findExactCol(["file thống kê", "file_thong_ke"], 19); // Cột T (index 19)
   const colTrangThai   = findExactCol(["trạng thái", "trang_thai", "trang thai"], 23); // Cột X (index 23)
   const colKhoaCaNhan  = findExactCol(["khóa", "khoa", "lock", "trạng thái khóa"], 25); // Cột Z (index 25)
@@ -66,6 +68,8 @@ function loadAccountsFromSetDtu() {
     const gioQuyChuan = (typeof parseSheetTotalNumber_ === "function")
       ? parseSheetTotalNumber_(rawHours, 0)
       : (Number(rawHours || 0) || 0);
+    const xepLoai = (colXepLoai !== -1 && colXepLoai < r.length) ? String(r[colXepLoai] || "").trim() : "";
+    const namBatDau = (colNamBatDau !== -1 && colNamBatDau < r.length) ? String(r[colNamBatDau] === undefined || r[colNamBatDau] === null ? "" : r[colNamBatDau]).trim() : "";
 
     users.push({
       rowIndex: i + 1,
@@ -80,11 +84,47 @@ function loadAccountsFromSetDtu() {
       fileUrl: rawStatUrl,
       fileId: idMatch ? idMatch[0] : "",
       gioQuyChuan: gioQuyChuan,
+      xepLoai: xepLoai,
+      namBatDau: namBatDau,
       trangThai: trangThai,
       isLockedDsGv: isLockedDsGv
     });
   }
   return users;
+}
+
+/**
+ * Lọc danh sách tài khoản giảng viên theo đúng phạm vi phân quyền của user:
+ * - ADMIN / SCHOOL (HT, PHT, BGH): toàn trường
+ * - FACULTY (TK, PK): cùng Khoa (+ bản thân)
+ * - DEPT (TBM, PBM): cùng Bộ môn (+ bản thân)
+ * - LECTURER: chỉ bản thân
+ */
+function filterAccountsByUserScope_(user, accounts) {
+  const list = Array.isArray(accounts) ? accounts : [];
+  if (!user) return [];
+  const scope = user.roleScope || resolveRoleScope_(user.kyHieuCV, user.chucVu, user.role);
+  const userMaUpper = String(user.maGV || "").trim().toUpperCase();
+  const userKhoa = String(user.khoa || "").trim();
+  const userBoMon = String(user.boMon || "").trim();
+
+  if (scope === "ADMIN" || scope === "SCHOOL" || user.isAdmin) {
+    return list.slice();
+  }
+  if (scope === "FACULTY") {
+    return list.filter(a =>
+      (userKhoa && String(a.khoa || "").trim() === userKhoa) ||
+      String(a.maGV || "").trim().toUpperCase() === userMaUpper
+    );
+  }
+  if (scope === "DEPT") {
+    return list.filter(a =>
+      (userBoMon && String(a.boMon || "").trim() === userBoMon) ||
+      (!userBoMon && userKhoa && String(a.khoa || "").trim() === userKhoa) ||
+      String(a.maGV || "").trim().toUpperCase() === userMaUpper
+    );
+  }
+  return list.filter(a => String(a.maGV || "").trim().toUpperCase() === userMaUpper);
 }
 
 /**

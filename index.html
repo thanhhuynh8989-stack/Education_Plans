@@ -8,7 +8,7 @@
   <meta name="description" content="Hệ thống Quản lý & Thống kê Kế hoạch Khối lượng Đào tạo Đại học Duy Tân (Mẫu KL 01a – KL 04)">
   <title>Hệ Thống Quản Lý Khối Lượng Giảng Dạy - DTU</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%231a56db'/%3E%3Ctext x='50%25' y='54%25' dominant-baseline='middle' text-anchor='middle' font-size='36'%3E%F0%9F%8E%93%3C/text%3E%3C/svg%3E">
-  <link rel="stylesheet" href="css/style.css?v=30">
+  <link rel="stylesheet" href="css/style.css?v=31">
   <script async src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 </head>
 <body>
@@ -153,7 +153,10 @@
               ⚡ Đồng bộ TKB → File cá nhân
             </button>
             <button type="button" id="btnBatchStats" class="btn-success manager-only" hidden onclick="window.ReportsModule.exportBatchReport()">
-              📊 Thống kê Giờ quy chuẩn
+              📊 Thống kê Mẫu tổng hợp
+            </button>
+            <button type="button" id="btnOpenLastSummary" class="btn-info" hidden onclick="window.ReportsModule.openLastSummaryModal()">
+              📁 Kết quả tổng hợp gần nhất
             </button>
             <button type="button" class="btn-outline manager-only" hidden onclick="window.ReportsModule.exportFilteredTeachersExcel()">
               📥 Xuất Excel nhanh
@@ -219,6 +222,25 @@
           </div>
           <div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="syncProgressTrack">
             <div id="syncProgressBar" class="progress-fill" style="width: 0%;"></div>
+          </div>
+        </div>
+
+        <!-- THANH CHỌN DANH SÁCH GIẢNG VIÊN ĐỂ THỐNG KÊ TỔNG HỢP (CHỈ CẤP QUẢN LÝ) -->
+        <div id="teachersSelectionBar" class="selection-bar manager-only" hidden>
+          <div class="selection-bar-left">
+            <label class="select-all-label" for="chkSelectAllTeachers">
+              <input type="checkbox" id="chkSelectAllTeachers">
+              <span>Chọn toàn bộ (<strong id="selVisibleCount">0</strong> GV)</span>
+            </label>
+            <button type="button" id="btnSelectLockedOnly" class="btn-chip" onclick="window.TeachersModule.selectOnlyLockedVisible()" title="Tick nhanh tất cả giảng viên đã khóa trong danh sách đang lọc">
+              🔒 Chỉ chọn đã khóa
+            </button>
+            <button type="button" id="btnClearSelection" class="btn-chip btn-chip-muted" hidden onclick="window.TeachersModule.clearSelection()">
+              ✖ Bỏ chọn
+            </button>
+          </div>
+          <div class="selection-bar-right">
+            <span id="selectionStatusBadge" class="selection-status-badge">Đã chọn: 0 GV</span>
           </div>
         </div>
 
@@ -641,14 +663,27 @@
     </div>
   </dialog>
 
-  <script src="js/config.js?v=30"></script>
-  <script src="js/utils.js?v=30"></script>
-  <script src="js/api.js?v=30"></script>
-  <script src="js/auth-sso.js?v=30"></script>
-  <script src="js/teachers-ui.js?v=30"></script>
-  <script src="js/details-modal.js?v=30"></script>
-  <script src="js/courses-dmhp.js?v=30"></script>
-  <script src="js/reports-upload.js?v=30"></script>
-  <script src="js/main.js?v=30"></script>
+  <!-- MODAL KẾT QUẢ THỐNG KÊ TỔNG HỢP (MẪU KL 04, KL 02, KL 03 + BẢNG KÊ CÁ NHÂN) -->
+  <dialog id="summaryReportModal" class="app-dialog dialog-lg" aria-labelledby="summaryReportModalTitle" closedby="any">
+    <div class="modal-shell">
+      <div class="modal-header">
+        <h1 id="summaryReportModalTitle" class="modal-title">📊 Thống kê Tổng hợp (Mẫu KL 04 • KL 02 • KL 03)</h1>
+        <div class="modal-header-actions">
+          <button type="button" class="btn-close-modal" aria-label="Đóng cửa sổ kết quả thống kê" onclick="window.ReportsModule.closeSummaryModal()">✖</button>
+        </div>
+      </div>
+      <div class="modal-body" id="summaryReportModalBody"></div>
+    </div>
+  </dialog>
+
+  <script src="js/config.js?v=31"></script>
+  <script src="js/utils.js?v=31"></script>
+  <script src="js/api.js?v=31"></script>
+  <script src="js/auth-sso.js?v=31"></script>
+  <script src="js/teachers-ui.js?v=31"></script>
+  <script src="js/details-modal.js?v=31"></script>
+  <script src="js/courses-dmhp.js?v=31"></script>
+  <script src="js/reports-upload.js?v=31"></script>
+  <script src="js/main.js?v=31"></script>
 </body>
 </html>

@@ -990,15 +990,281 @@ window.ReportsModule = {
     window.AppUtils.toast(`Đã xuất Excel danh sách ${list.length} giảng viên!`, "success");
   },
 
-  async exportBatchReport() {
-    if (this._isRunningBatchStats) return;
-    const list = window.TeachersModule.filteredTeachers;
-    if (!list || list.length === 0) {
-      window.AppUtils.toast("Danh sách giảng viên đang trống!", "warning");
+  _lastSummaryResult: null,
+  SUMMARY_BATCH_SIZE: 5,
+
+  _buildCurrentScopeHint() {
+    const khoa = document.getElementById("filterKhoaSelect")?.value || "";
+    const bm = document.getElementById("filterBoMonSelect")?.value || "";
+    const user = (window.AuthModule && window.AuthModule.currentUser) || {};
+    const scope = (window.AuthModule && typeof window.AuthModule.getRoleScope === "function")
+      ? window.AuthModule.getRoleScope()
+      : "LECTURER";
+    if (bm && khoa) return `${khoa} — Bộ môn: ${bm}`;
+    if (bm) return `Bộ môn: ${bm}`;
+    if (khoa) return khoa;
+    if (scope === "DEPT" && user.boMon) return `${user.khoa ? user.khoa + " — " : ""}Bộ môn: ${user.boMon}`;
+    if (scope === "FACULTY" && user.khoa) return user.khoa;
+    return "TOÀN TRƯỜNG";
+  },
+
+  _openSummaryDialog(titleText, bodyHtml) {
+    const dlg = document.getElementById("summaryReportModal");
+    const titleEl = document.getElementById("summaryReportModalTitle");
+    const bodyEl = document.getElementById("summaryReportModalBody");
+    if (!dlg || !bodyEl) return;
+    if (titleEl && titleText) titleEl.textContent = titleText;
+    bodyEl.innerHTML = bodyHtml;
+    if (typeof dlg.showModal === "function") {
+      if (!dlg.open) dlg.showModal();
+    } else {
+      dlg.setAttribute("open", "open");
+    }
+  },
+
+  closeSummaryModal() {
+    const dlg = document.getElementById("summaryReportModal");
+    if (!dlg) return;
+    if (typeof dlg.close === "function" && dlg.open) dlg.close();
+    else dlg.removeAttribute("open");
+  },
+
+  openLastSummaryModal() {
+    if (!this._lastSummaryResult) {
+      window.AppUtils.toast("Chưa có báo cáo tổng hợp nào được tạo trong phiên làm việc này.", "info");
+      return;
+    }
+    this._renderSummaryResultModal(this._lastSummaryResult);
+  },
+
+  _renderUnlockedBlockerModal(unlockedList, totalSelected) {
+    const esc = window.AppUtils.escapeHtml;
+    const rowsHtml = unlockedList.map((t, idx) => `
+      <tr>
+        <td class="text-center">${idx + 1}</td>
+        <td><strong>${esc(t.maGV)}</strong></td>
+        <td>${esc(t.hoTen || "")}</td>
+        <td>${esc(t.boMon || t.khoa || "—")}</td>
+      </tr>
+    `).join("");
+
+    const html = `
+      <div class="summary-alert-box is-warn">
+        <div class="summary-alert-title">🔒 Chưa thể chạy thống kê tổng hợp — Còn ${unlockedList.length}/${totalSelected} giảng viên chưa khóa</div>
+        <p class="summary-alert-desc">
+          Theo quy định, <strong>tất cả giảng viên được tick chọn phải ở trạng thái ĐÃ KHÓA (LOCK)</strong> trước khi gộp vào mẫu tổng hợp (KL 04, KL 02, KL 03).
+          Vui lòng khóa các giảng viên bên dưới hoặc bấm <em>"🔒 Chỉ chọn đã khóa"</em> trên thanh chọn.
+        </p>
+      </div>
+      <div class="table-wrapper summary-unlocked-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th style="width:52px;">STT</th>
+              <th style="width:130px;">Mã GV</th>
+              <th>Họ và tên</th>
+              <th>Bộ môn / Khoa</th>
+            </tr>
+          </thead>
+          <tbody>${rowsHtml}</tbody>
+        </table>
+      </div>
+      <div class="summary-modal-footer-actions">
+        <button type="button" class="btn-secondary" onclick="window.ReportsModule.closeSummaryModal()">Đóng để rà soát &amp; khóa</button>
+        <button type="button" class="btn-primary" onclick="window.ReportsModule.closeSummaryModal(); window.TeachersModule.selectOnlyLockedVisible();">
+          🔒 Chỉ chọn các GV đã khóa
+        </button>
+      </div>
+    `;
+    this._openSummaryDialog("⚠️ Chưa khóa hết danh sách giảng viên đã chọn", html);
+  },
+
+  _renderSummaryResultModal(result) {
+    const esc = window.AppUtils.escapeHtml;
+    const fmt = (n) => window.AppUtils.formatNumber(n, 2);
+    const rec = result.reconciliation || {};
+    const isMatched = Boolean(rec.isAllMatched);
+    const matchBadge = isMatched
+      ? '<span class="summary-match-badge is-ok">✅ Khớp số liệu 3 chiều (KL 04 ↔ KL 02 ↔ KL 03)</span>'
+      : '<span class="summary-match-badge is-warn">⚠️ Có chênh lệch nhỏ giữa các bảng — Vui lòng kiểm tra trên Google Sheet</span>';
+
+    const warningsList = Array.isArray(result.warnings) ? result.warnings : [];
+    const warnBlock = warningsList.length > 0
+      ? `
+        <div class="summary-warnings-box">
+          <strong>⚠️ Lưu ý trong quá trình tổng hợp (${warningsList.length}):</strong>
+          <ul>${warningsList.map(w => `<li>${esc(w)}</li>`).join("")}</ul>
+        </div>
+      `
+      : "";
+
+    const driveNote = result.driveFolderMoved
+      ? `📂 Đã lưu vào thư mục Google Drive: <strong>${esc(result.driveFolderName || "KLĐT_THONG_KE")}</strong>`
+      : (result.needsDriveAuth
+        ? `ℹ️ File đã tạo trên Google Drive (chưa tự chuyển vào thư mục <strong>KLĐT_THONG_KE</strong> do chưa cấp quyền <code>DriveApp</code> — quản trị có thể chạy <code>authorizeSummaryReportPermissions</code> 1 lần trên GAS Editor).`
+        : `📂 Đã lưu file Google Sheet tổng hợp trên Google Drive.`);
+
+    const html = `
+      <div class="summary-hero-card">
+        <div class="summary-hero-top">
+          <div>
+            <div class="summary-file-name">📗 ${esc(result.reportName || "THONG_KE_CHUNG")}</div>
+            <div class="summary-scope-meta">Phạm vi: <strong>${esc(result.scopeLabel || "TOÀN TRƯỜNG")}</strong> • <strong>${rec.teacherCount || 0}</strong> giảng viên • <strong>${rec.totalSheetsCount || 0}</strong> sheet (KL 04, KL 02, KL 03 + bảng kê cá nhân)</div>
+          </div>
+          ${matchBadge}
+        </div>
+        <div class="summary-drive-note">${driveNote}</div>
+      </div>
+
+      <div class="summary-reconcile-grid">
+        <div class="summary-stat-box is-total">
+          <span>TỔNG GIỜ QUY CHUẨN (KL 04)</span>
+          <strong>${fmt(rec.totalHours)}</strong>
+          <small>Đối soát: ${fmt(rec.check2)} / ${fmt(rec.check3)}</small>
+        </div>
+        <div class="summary-stat-box">
+          <span>Học kỳ I / II / Hè</span>
+          <strong>${fmt(rec.hk1Total)} / ${fmt(rec.hk2Total)} / ${fmt(rec.hkHeTotal)}</strong>
+          <small>NCKH: ${fmt(rec.nckhTotal)} giờ</small>
+        </div>
+        <div class="summary-stat-box">
+          <span>Giảng dạy (KL 04 ↔ KL 02)</span>
+          <strong>${fmt(rec.kldtGdTotal)} ↔ ${fmt(rec.kl02Total)}</strong>
+          <small>${rec.klgdRowCount || 0} dòng lớp Vùng 1 ${rec.isGdMatched ? "✅" : "⚠️"}</small>
+        </div>
+        <div class="summary-stat-box">
+          <span>Hướng dẫn (KL 04 ↔ KL 03)</span>
+          <strong>${fmt(rec.kldtHdTotal)} ↔ ${fmt(rec.kl03Total)}</strong>
+          <small>${rec.klhdRowCount || 0} dòng lớp Vùng 2 ${rec.isHdMatched ? "✅" : "⚠️"}</small>
+        </div>
+      </div>
+
+      <div class="summary-actions-section">
+        <div class="summary-action-row">
+          <a class="btn-primary" href="${esc(result.sheetUrl)}" target="_blank" rel="noopener noreferrer">
+            🔗 Mở Google Sheet tổng hợp
+          </a>
+          <button type="button" class="btn-success" data-summary-dl="xlsx:all" onclick="window.ReportsModule.downloadSummaryFile('xlsx', 'all', this)">
+            📥 Tải Excel (.xlsx)
+          </button>
+          <button type="button" class="btn-info" data-summary-dl="pdf:all" onclick="window.ReportsModule.downloadSummaryFile('pdf', 'all', this)">
+            📄 Tải PDF Toàn bộ (KL 04 + 02 + 03 + Cá nhân)
+          </button>
+        </div>
+        <div class="summary-sub-actions">
+          <span class="summary-sub-label">Tải nhanh từng mẫu PDF riêng:</span>
+          <button type="button" class="btn-outline btn-sm" onclick="window.ReportsModule.downloadSummaryFile('pdf', 'kldt', this)">📄 PDF Mẫu KL 04</button>
+          <button type="button" class="btn-outline btn-sm" onclick="window.ReportsModule.downloadSummaryFile('pdf', 'klgd', this)">📄 PDF Mẫu KL 02</button>
+          <button type="button" class="btn-outline btn-sm" onclick="window.ReportsModule.downloadSummaryFile('pdf', 'klhd', this)">📄 PDF Mẫu KL 03</button>
+        </div>
+      </div>
+
+      ${warnBlock}
+
+      <div class="summary-modal-footer-actions">
+        <button type="button" class="btn-secondary" onclick="window.ReportsModule.closeSummaryModal()">Đóng</button>
+      </div>
+    `;
+
+    this._openSummaryDialog("✅ Hoàn thành Thống kê Tổng hợp (Mẫu KL 04 • KL 02 • KL 03)", html);
+  },
+
+  async downloadSummaryFile(format = "xlsx", sheetTarget = "all", btnEl = null) {
+    const resObj = this._lastSummaryResult;
+    if (!resObj || !resObj.reportFileId) {
+      window.AppUtils.toast("Không tìm thấy file tổng hợp để tải!", "warning");
       return;
     }
 
-    if (!confirm(`Chạy thống kê và cập nhật Tổng giờ quy chuẩn cho ${list.length} giảng viên đang lọc?`)) return;
+    const origText = btnEl ? btnEl.textContent : "";
+    if (btnEl) {
+      btnEl.disabled = true;
+      btnEl.textContent = "⏳ Đang xuất file...";
+    }
+
+    try {
+      const dl = await window.GasApi.call("downloadSummaryFile", {
+        reportFileId: resObj.reportFileId,
+        format,
+        sheetTarget
+      });
+
+      if (!dl || !dl.success) {
+        const directFallback = format === "xlsx"
+          ? resObj.xlsxExportUrl
+          : (sheetTarget === "kldt" ? resObj.pdfKldtUrl
+            : (sheetTarget === "klgd" ? resObj.pdfKlgdUrl
+              : (sheetTarget === "klhd" ? resObj.pdfKlhdUrl : resObj.pdfAllUrl)));
+        if (directFallback) {
+          window.open(directFallback, "_blank", "noopener,noreferrer");
+          window.AppUtils.toast("Đang mở liên kết tải trực tiếp từ Google Sheets...", "info", 4000);
+          return;
+        }
+        window.AppUtils.toast("Không thể tải file: " + (dl ? dl.message : "Lỗi máy chủ"), "error", 5000);
+        return;
+      }
+
+      if (dl.useDirectUrl || !dl.base64) {
+        if (dl.fallbackUrl) {
+          window.open(dl.fallbackUrl, "_blank", "noopener,noreferrer");
+        }
+        window.AppUtils.toast(dl.message || "Đang mở liên kết tải trực tiếp từ Google Sheets.", "info", 4500);
+        return;
+      }
+
+      const binStr = atob(dl.base64);
+      const bytes = new Uint8Array(binStr.length);
+      for (let i = 0; i < binStr.length; i++) bytes[i] = binStr.charCodeAt(i);
+      const blob = new Blob([bytes], { type: dl.mimeType || "application/octet-stream" });
+      const blobUrl = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = blobUrl;
+      a.download = dl.filename || `THONG_KE_CHUNG.${format}`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => { try { URL.revokeObjectURL(blobUrl); } catch (_) {} }, 10000);
+      window.AppUtils.toast(`✅ Đã tải xuống ${a.download}!`, "success", 3500);
+    } finally {
+      if (btnEl) {
+        btnEl.disabled = false;
+        btnEl.textContent = origText;
+      }
+    }
+  },
+
+  async exportBatchReport() {
+    if (this._isRunningBatchStats) return;
+    if (!this.isCurrentUserManager()) {
+      window.AppUtils.toast("Chức năng thống kê tổng hợp chỉ dành cho cấp Quản lý (TBM, TK/PK, HT/PHT, Admin).", "warning");
+      return;
+    }
+
+    const teachersMod = window.TeachersModule;
+    const selectedList = (teachersMod && typeof teachersMod.getSelectedFilteredTeachers === "function")
+      ? teachersMod.getSelectedFilteredTeachers()
+      : [];
+
+    if (!selectedList || selectedList.length === 0) {
+      window.AppUtils.toast("Vui lòng tick chọn giảng viên (hoặc bấm 'Chọn toàn bộ') ở thanh chọn bên dưới trước khi chạy thống kê tổng hợp!", "warning", 4500);
+      return;
+    }
+
+    // Kiểm tra bắt buộc KHÓA HẾT trước khi chạy thống kê tổng hợp
+    const unlockedList = selectedList.filter(t => !teachersMod.isTeacherEffectivelyLocked(t));
+    if (unlockedList.length > 0) {
+      this._renderUnlockedBlockerModal(unlockedList, selectedList.length);
+      return;
+    }
+
+    const scopeHint = this._buildCurrentScopeHint();
+    const confirmMsg =
+      `Chạy THỐNG KÊ TỔNG HỢP THEO MẪU CHUẨN cho ${selectedList.length} giảng viên đã chọn?\n\n` +
+      `• Phạm vi: ${scopeHint}\n` +
+      `• Tạo file Google Sheet mới gồm: Tổng hợp KLĐT (KL 04), Tổng hợp KLGD (KL 02), Tổng hợp KLHD (KL 03) + ${selectedList.length} bảng kê cá nhân (KL 01a/01b)\n` +
+      `• Tự sắp xếp theo Khoa → Bộ môn, đối soát số liệu 3 chiều và cho tải Excel (.xlsx) / PDF.`;
+
+    if (!confirm(confirmMsg)) return;
 
     const progBox = document.getElementById("syncProgressContainer");
     const progBar = document.getElementById("syncProgressBar");
@@ -1007,41 +1273,125 @@ window.ReportsModule = {
     const progTrack = document.getElementById("syncProgressTrack");
     const btn = document.getElementById("btnBatchStats");
 
+    const setProgress = (pct, label) => {
+      const clamped = Math.max(0, Math.min(100, Math.round(pct)));
+      if (progBar) {
+        progBar.classList.remove("is-indeterminate");
+        progBar.style.width = `${clamped}%`;
+      }
+      if (progPct) progPct.textContent = `${clamped}%`;
+      if (progTrack) progTrack.setAttribute("aria-valuenow", String(clamped));
+      if (progLbl && label) progLbl.textContent = label;
+    };
+
     this._isRunningBatchStats = true;
-    if (btn) btn.disabled = true;
-    if (progBox) progBox.hidden = false;
-    if (progBar) {
-      progBar.style.width = "40%";
-      progBar.classList.add("is-indeterminate");
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = "⏳ Đang thống kê...";
     }
-    if (progPct) progPct.textContent = "Đang chạy...";
-    if (progLbl) progLbl.textContent = `📊 Đang chạy thống kê cho ${list.length} giảng viên...`;
+    if (progBox) progBox.hidden = false;
+    setProgress(5, `📊 Bước 1/3: Đang khởi tạo file mẫu tổng hợp cho ${selectedList.length} giảng viên...`);
 
     try {
-      const maGvList = list.map(t => t.maGV);
-      const res = await window.GasApi.call("startBatchStatistics", { maGvList });
+      const maGvList = selectedList.map(t => t.maGV);
+      const initRes = await window.GasApi.call("initSummaryReport", {
+        maGvList,
+        scopeLabel: scopeHint
+      });
 
-      if (progBar) progBar.classList.remove("is-indeterminate");
-
-      if (!res || !res.success) {
+      if (!initRes || !initRes.success) {
         if (progBox) progBox.hidden = true;
-        window.AppUtils.toast("Lỗi thống kê: " + (res ? res.message : "Thất bại!"), "error", 5500);
+        if (initRes && initRes.code === "UNLOCKED_TEACHERS" && Array.isArray(initRes.unlockedTeachers)) {
+          this._renderUnlockedBlockerModal(initRes.unlockedTeachers, selectedList.length);
+          return;
+        }
+        window.AppUtils.toast("Lỗi khởi tạo thống kê: " + (initRes ? initRes.message : "Thất bại!"), "error", 6000);
         return;
       }
 
-      if (progBar) progBar.style.width = "100%";
-      if (progPct) progPct.textContent = "100%";
-      if (progTrack) progTrack.setAttribute("aria-valuenow", "100");
-      if (progLbl) progLbl.textContent = "✅ " + (res.message || "Hoàn thành thống kê!");
-      window.AppUtils.toast(res.message || "Hoàn thành thống kê giờ quy chuẩn!", "success");
+      const reportFileId = initRes.reportFileId;
+      const orderedMaGvList = Array.isArray(initRes.orderedMaGvList) && initRes.orderedMaGvList.length > 0
+        ? initRes.orderedMaGvList
+        : maGvList;
+      const totalCount = orderedMaGvList.length;
+      const allWarnings = [];
+
+      // Bước 2/3: Xử lý theo lô nhỏ (5 GV/lô) để hiển thị tiến trình thực và tuyệt đối không bị timeout
+      const chunkSize = this.SUMMARY_BATCH_SIZE || 5;
+      for (let start = 0; start < totalCount; start += chunkSize) {
+        const batch = orderedMaGvList.slice(start, start + chunkSize);
+        const endIdx = Math.min(totalCount, start + batch.length);
+        const startPct = 12 + Math.floor((start / totalCount) * 76);
+        setProgress(startPct, `📊 Bước 2/3: Đang tổng hợp & gộp bảng kê cá nhân (${start + 1}–${endIdx}/${totalCount} GV)...`);
+
+        const batchRes = await window.GasApi.call("appendSummaryBatch", {
+          reportFileId,
+          maGvBatch: batch,
+          startOrderIndex: start
+        });
+
+        if (!batchRes || !batchRes.success) {
+          if (progBox) progBox.hidden = true;
+          window.AppUtils.toast(
+            `Lỗi khi xử lý lô GV ${start + 1}–${endIdx}: ` + (batchRes ? batchRes.message : "Mất kết nối máy chủ!"),
+            "error",
+            6500
+          );
+          return;
+        }
+
+        if (Array.isArray(batchRes.warnings) && batchRes.warnings.length > 0) {
+          allWarnings.push(...batchRes.warnings);
+        }
+
+        const donePct = 12 + Math.floor((endIdx / totalCount) * 76);
+        setProgress(donePct, `📊 Bước 2/3: Đã gộp xong ${endIdx}/${totalCount} giảng viên...`);
+      }
+
+      // Bước 3/3: Hoàn thiện công thức tổng, ẩn dòng đệm và đối soát 3 chiều
+      setProgress(92, "🧮 Bước 3/3: Đang hoàn thiện định dạng in & đối soát số liệu 3 chiều (KL 04 ↔ KL 02 ↔ KL 03)...");
+      const finalRes = await window.GasApi.call("finalizeSummaryReport", { reportFileId });
+
+      if (!finalRes || !finalRes.success) {
+        if (progBox) progBox.hidden = true;
+        window.AppUtils.toast("Lỗi hoàn thiện báo cáo: " + (finalRes ? finalRes.message : "Thất bại!"), "error", 6000);
+        return;
+      }
+
+      const fullResult = {
+        ...finalRes,
+        scopeLabel: initRes.scopeLabel || scopeHint,
+        driveFolderMoved: initRes.driveFolderMoved,
+        driveFolderName: initRes.driveFolderName,
+        needsDriveAuth: initRes.needsDriveAuth,
+        warnings: allWarnings
+      };
+      this._lastSummaryResult = fullResult;
+
+      const lastBtn = document.getElementById("btnOpenLastSummary");
+      if (lastBtn) lastBtn.hidden = false;
+
+      setProgress(100, `✅ Hoàn thành! Đã tạo ${fullResult.reportName} (${totalCount} GV).`);
+      window.AppUtils.toast(`✅ Đã xuất xong file tổng hợp ${fullResult.reportName}!`, "success", 4500);
+
+      this._renderSummaryResultModal(fullResult);
 
       setTimeout(() => {
         if (progBox) progBox.hidden = true;
-        window.TeachersModule.reloadTeachersList();
-      }, 1400);
+        if (window.TeachersModule && typeof window.TeachersModule.reloadTeachersList === "function") {
+          window.TeachersModule.reloadTeachersList();
+        }
+      }, 1200);
     } finally {
       this._isRunningBatchStats = false;
-      if (btn) btn.disabled = false;
+      if (btn) {
+        btn.disabled = false;
+        if (window.TeachersModule && typeof window.TeachersModule.updateSelectionBarUI === "function") {
+          window.TeachersModule.updateSelectionBarUI();
+        } else {
+          btn.textContent = "📊 Thống kê Mẫu tổng hợp";
+        }
+      }
     }
   },
 

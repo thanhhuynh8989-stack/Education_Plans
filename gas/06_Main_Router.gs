@@ -81,6 +81,14 @@ function doPost(e) {
         return jsonResponse(handleBatchSyncSmartMerge_(payload, user));
       case "startBatchStatistics":
         return jsonResponse(handleStartBatchStatistics(user, payload));
+      case "initSummaryReport":
+        return jsonResponse(handleInitSummaryReport(user, payload));
+      case "appendSummaryBatch":
+        return jsonResponse(handleAppendSummaryBatch(user, payload));
+      case "finalizeSummaryReport":
+        return jsonResponse(handleFinalizeSummaryReport(user, payload));
+      case "downloadSummaryFile":
+        return jsonResponse(handleDownloadSummaryFile(user, payload));
       case "getQueueStatus":
         return jsonResponse(handleGetQueueStatus(payload));
       case "previewPersonalReport":
